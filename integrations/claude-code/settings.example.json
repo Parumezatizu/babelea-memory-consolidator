@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "babelea-memory": {
+      "command": "node",
+      "args": [
+        "/ABS/PATH/TO/babelea-memory-consolidator/src/mcp-server.mjs",
+        "/ABS/PATH/TO/YOUR_ISOLATED_STORE"
+      ]
+    }
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs sync --input \"$HOME/.claude/projects\" --format claude-code --store /ABS/PATH/TO/YOUR_ISOLATED_STORE --max-threads 10"
+          }
+        ]
+      }
+    ]
+  }
+}

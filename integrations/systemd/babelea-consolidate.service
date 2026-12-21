@@ -1,0 +1,9 @@
+[Unit]
+Description=Babelea Memory Consolidator (Incremental Instant Sync)
+After=default.target
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/usr/bin/env node /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs sync --input /ABS/PATH/TO/LOGS --store /ABS/PATH/TO/YOUR_ISOLATED_STORE --max-threads 30

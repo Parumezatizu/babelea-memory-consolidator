@@ -1,0 +1,10 @@
+.runtime/
+.demo-work/
+*.sqlite
+*.sqlite-journal
+*.bpack
+*.bwal
+*.btomb
+*.gguf
+*.tar.gz
+node_modules/

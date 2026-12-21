@@ -1,0 +1,29 @@
+{
+  "name": "babelea-memory-consolidator",
+  "version": "0.2.0",
+  "description": "Zero-dependency local memory consolidator for Babelea: instant deterministic sync (zero hallucination) + optional idle CPU LLM enrichment & auto-tuning.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "babelea-consolidate": "./src/cli.mjs",
+    "babelea-memory-mcp": "./src/mcp-server.mjs"
+  },
+  "scripts": {
+    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node --test tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs",
+    "bench:deterministic": "node src/cli.mjs bench-24 --mode deterministic",
+    "bench:llm": "node src/cli.mjs bench-24 --mode llm"
+  },
+  "keywords": [
+    "babelea",
+    "ai-memory",
+    "mcp",
+    "local-llm",
+    "cpu-only",
+    "extractive-memory",
+    "claude-code",
+    "codex"
+  ]
+}
