@@ -476,61 +476,110 @@ function getEpisodeAllAliases(ep) {
   return sanitizeAliases(raw);
 }
 
-function matchEpisodesFromPack(packText, metaEpisodes) {
+function resolveMatchesFromPack(packText, metaEpisodes) {
   const byId = new Map(metaEpisodes.map((ep) => [ep.id, ep]));
   const matched = [];
   const seen = new Set();
+  const snippetsByEp = new Map();
 
-  // 1. [ep:<id>] タグで厳密マッチ（順序保持）
-  for (const m of packText.matchAll(/\[ep:([^\]]+)\]/g)) {
-    const id = m[1].trim();
-    if (seen.has(id)) continue;
-    const ep = byId.get(id);
-    if (ep) {
-      seen.add(id);
+  const addMatch = (ep, snippetText) => {
+    if (!ep) return;
+    if (!seen.has(ep.id)) {
+      seen.add(ep.id);
       matched.push(ep);
     }
+    const clean = String(snippetText || '').trim();
+    if (clean.length >= 4) {
+      if (!snippetsByEp.has(ep.id)) snippetsByEp.set(ep.id, []);
+      const arr = snippetsByEp.get(ep.id);
+      if (!arr.includes(clean)) arr.push(clean);
+    }
+  };
+
+  // 1. [ep:<id>] タグ付き（WAL由来）をランキング順で厳密マッチ
+  const rawSegments = String(packText || '')
+    .split(/[。\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let foundTagged = false;
+  for (const seg of rawSegments) {
+    const epMatch = seg.match(/\[ep:([^\]]+)\]/);
+    if (!epMatch) continue;
+    const ep = byId.get(epMatch[1].trim());
+    if (!ep) continue;
+    foundTagged = true;
+    const clean = seg
+      .replace(/\[[^\]]+\]/g, ' ')
+      .replace(/\(aliases:[^)]*\)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    addMatch(ep, clean);
+  }
+  if (foundTagged) {
+    return { matchedEpisodes: matched, snippetsByEp };
   }
 
-  // 2. フォールバック: [src:threadId/messageId] でマッチ
-  if (matched.length === 0) {
-    for (const m of packText.matchAll(/\[src:([^/\]]+)\/([^\]]+)\]/g)) {
-      const [, tid, mid] = m;
-      const ep = metaEpisodes.find((e) => e.threadId === tid && e.messageId === mid);
-      if (ep && !seen.has(ep.id)) {
-        seen.add(ep.id);
-        matched.push(ep);
+  // 2. [src:threadId/messageId] フォールバック
+  for (const m of packText.matchAll(/\[src:([^/\]]+)\/([^\]]+)\]/g)) {
+    const [, tid, mid] = m;
+    const ep = metaEpisodes.find((e) => e.threadId === tid && e.messageId === mid);
+    if (ep) addMatch(ep, '');
+  }
+  if (matched.length > 0) {
+    return { matchedEpisodes: matched, snippetsByEp };
+  }
+
+  // 3. .bfacts 由来（[ep:...] なし）: packText の各文（本家 Babelea のランキング順）ごとに
+  //    最も長く一致する active 原文を持つエピソードを1対1で逆引きする（短い共通語誤爆を防止）
+  const epIndex = metaEpisodes.map((ep) => ({
+    ep,
+    sentences: (ep.selectedSentences || [])
+      .filter((s) => isActiveSentence(s))
+      .map((s) => String(s.text || '').trim())
+      .filter((t) => t.length >= 4),
+  }));
+
+  for (const seg of rawSegments) {
+    const cleanSeg = seg
+      .replace(/^(?:\[[^\]]*\]\s*)+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanSeg.length < 6) continue;
+
+    let bestEp = null;
+    let bestSent = null;
+    let bestScore = 0;
+
+    for (const entry of epIndex) {
+      for (const sent of entry.sentences) {
+        const flatSent = sent.replace(/\s+/g, ' ').trim();
+        let score = 0;
+        if (flatSent === cleanSeg) {
+          score = flatSent.length * 3;
+        } else if (cleanSeg.length >= 10 && flatSent.includes(cleanSeg)) {
+          score = cleanSeg.length * 2;
+        } else if (flatSent.length >= 10 && cleanSeg.includes(flatSent)) {
+          score = flatSent.length * 2;
+        } else if (cleanSeg.length >= 16) {
+          // 句点やピリオドで切られた先頭16文字以上のスパン一致
+          const head = cleanSeg.slice(0, Math.min(24, cleanSeg.length));
+          if (flatSent.includes(head)) score = head.length;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestEp = entry.ep;
+          bestSent = flatSent;
+        }
       }
+    }
+
+    if (bestEp && bestScore >= 10) {
+      addMatch(bestEp, bestSent || cleanSeg);
     }
   }
 
-  // 3. フォールバック: .bfacts 由来（[ep:...] なし）でも active 原文スパンや episodeId で逆引き
-  if (matched.length === 0) {
-    for (const ep of metaEpisodes) {
-      if (seen.has(ep.id)) continue;
-      if (ep.id && packText.includes(ep.id)) {
-        seen.add(ep.id);
-        matched.push(ep);
-        continue;
-      }
-      const hit = (ep.selectedSentences || []).some((s) => {
-        if (!isActiveSentence(s)) return false;
-        const raw = String(s.text || '').trim();
-        if (raw.length >= 4 && packText.includes(raw)) return true;
-        const parts = raw
-          .split(/[。．.\n]+/)
-          .map((p) => p.trim())
-          .filter((p) => p.length >= 6);
-        return parts.some((p) => packText.includes(p));
-      });
-      if (hit) {
-        seen.add(ep.id);
-        matched.push(ep);
-      }
-    }
-  }
-
-  return matched;
+  return { matchedEpisodes: matched, snippetsByEp };
 }
 
 function extractSupersededHistory(ep, metaEpisodes) {
@@ -873,21 +922,9 @@ export function searchLayered(storeDir, query, options = {}) {
   let snippetsByEp = new Map();
 
   if (packText) {
-    matchedEpisodes = matchEpisodesFromPack(packText, meta.episodes);
-    snippetsByEp = extractMatchedSnippetsByEpisode(packText);
-    if (snippetsByEp.size === 0 && matchedEpisodes.length > 0) {
-      const packLines = packText
-        .split(/[\n]+/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      for (const ep of matchedEpisodes) {
-        const hits = (ep.selectedSentences || [])
-          .filter((s) => isActiveSentence(s))
-          .map((s) => String(s.text || '').trim())
-          .filter((t) => t && packLines.some((l) => l.includes(t) || t.includes(l)));
-        if (hits.length > 0) snippetsByEp.set(ep.id, hits);
-      }
-    }
+    const resolved = resolveMatchesFromPack(packText, meta.episodes);
+    matchedEpisodes = resolved.matchedEpisodes;
+    snippetsByEp = resolved.snippetsByEp;
   } else {
     // 本家 Babelea が空振りした場合は、整理済み安全インデックスからフォールバック検索
     const fb = fallbackSearchMetaEpisodes(meta.episodes, normalizedQuery, budget);
