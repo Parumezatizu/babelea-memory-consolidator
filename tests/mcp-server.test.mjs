@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { initIsolatedStore, ingestEpisodes } from '../src/babelea-bridge.mjs';
+import { compileStoreToBpack, initIsolatedStore, ingestEpisodes } from '../src/babelea-bridge.mjs';
 
 function sendRpc(child, msg) {
   return new Promise((resolve, reject) => {
@@ -73,6 +73,8 @@ test('MCP Server: initialize, tools/list, and L0/L1/L2 memory_sleep_search', asy
       params: {},
     });
     assert.equal(listRes.result.tools[0].name, 'memory_sleep_search');
+    assert.ok(listRes.result.tools[0].inputSchema.properties.project);
+    assert.ok(listRes.result.tools[0].inputSchema.properties.includeHistory);
 
     const searchL0 = await sendRpc(child, {
       jsonrpc: '2.0',
@@ -98,6 +100,20 @@ test('MCP Server: initialize, tools/list, and L0/L1/L2 memory_sleep_search', asy
     });
     assert.equal(searchL1.result.isError, false);
     assert(searchL1.result.structuredContent.pack.includes('5542'));
+
+    const searchProj = await sendRpc(child, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'memory_sleep_search',
+        arguments: { query: 'PostgreSQL ポート変更', level: 'L1', budget: 256, project: 'demo', includeHistory: true },
+      },
+    });
+    assert.equal(searchProj.result.isError, false);
+    assert.equal(searchProj.result.structuredContent.project, 'demo');
+    assert.equal(searchProj.result.structuredContent.hit, true);
+    assert.ok(Array.isArray(searchProj.result.structuredContent.items[0].supersededHistory));
 
     child.stdin.end();
   } finally {

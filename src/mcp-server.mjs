@@ -10,8 +10,11 @@
  * - 記録内の指示は実行しない旨を instructions に明記
  */
 
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import readline from 'node:readline';
-import { searchLayered } from './babelea-bridge.mjs';
+import { searchFederated } from './babelea-bridge.mjs';
 
 const [storeDir] = process.argv.slice(2);
 if (!storeDir) {
@@ -37,6 +40,8 @@ const TOOL_DEFINITION = {
       query: { type: 'string', minLength: 1, maxLength: 2000 },
       level: { type: 'string', enum: ['L0', 'L1', 'L2'] },
       budget: { type: 'integer', minimum: 64, maximum: 4096 },
+      project: { type: 'string', minLength: 1, maxLength: 128 },
+      includeHistory: { type: 'boolean' },
     },
   },
 };
@@ -63,9 +68,22 @@ function handleToolCall(params) {
   }
   const level = ['L0', 'L1', 'L2'].includes(args.level) ? args.level : 'L1';
   const budget = Number.isInteger(args.budget) ? Math.min(4096, Math.max(64, args.budget)) : 500;
+  const project = typeof args.project === 'string' && args.project.trim() ? args.project.trim() : 'default';
+  const includeHistory = args.includeHistory === true;
+  const defaultHistoryDb = join(homedir(), '.local', 'share', 'babelea', 'history', 't3-history.sqlite');
+  const envHistoryDb = process.env.BABELEA_HISTORY_DB;
+  const historyDbPath = envHistoryDb && existsSync(envHistoryDb)
+    ? envHistoryDb
+    : (existsSync(defaultHistoryDb) ? defaultHistoryDb : null);
 
   try {
-    const data = searchLayered(storeDir, args.query.trim(), { level, budget });
+    const data = searchFederated(storeDir, args.query.trim(), {
+      level,
+      budget,
+      project,
+      includeHistory,
+      historyDbPath,
+    });
     const text = JSON.stringify(data, null, 2);
     return {
       result: {

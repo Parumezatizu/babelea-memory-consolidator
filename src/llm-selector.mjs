@@ -11,6 +11,10 @@
  * プロンプトインジェクションによる任意テキスト混入が構造的に起きない。
  */
 
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
 export const ALLOWED_KINDS = new Set([
   'decision',
   'fact',
@@ -290,4 +294,133 @@ export async function selectWithLocalLlm(preprocessed, options = {}) {
     extractedChars: extractedText.length,
     aliases,
   };
+}
+
+/**
+ * 1エピソード単位（最大1,800文字）で軽量CPU LLMを呼び出し、検索用言い換え語を安全に抽出する。
+ */
+export async function enrichEpisodeWithLocalLlm(episode, llmOptions = {}) {
+  const sentences = (episode?.selectedSentences || []).filter(
+    (s) => !s.suspectedInjection && s.text,
+  );
+  if (sentences.length === 0) {
+    return { aliases: [], llmAliases: [], llmUsed: false };
+  }
+
+  const lines = [];
+  let total = 0;
+  for (const s of sentences) {
+    const line = `[${s.id}] ${s.text}`;
+    if (total + line.length + 1 > 1800 && lines.length > 0) break;
+    lines.push(line);
+    total += line.length + 1;
+  }
+
+  const pseudoPreprocessed = {
+    sentences: sentences.map((s, idx) => ({ ...s, index: idx })),
+    selectedSentences: sentences.map((s, idx) => ({ ...s, index: idx })),
+  };
+
+  const res = await selectWithLocalLlm(pseudoPreprocessed, {
+    ...llmOptions,
+    maxTokens: llmOptions.maxTokens || 256,
+  });
+
+  const aliases = Array.isArray(res.aliases) ? res.aliases : [];
+  const topicAnchor = String(episode?.title || sentences[0]?.text || 'topic').slice(0, 32).replace(/[\r\n\t]+/g, ' ').trim();
+  const llmAliases = aliases.map((alias) => ({ surface: topicAnchor, alias }));
+  return {
+    aliases,
+    llmAliases,
+    llmUsed: Boolean(res.llmUsed),
+    llmMs: res.llmMs || 0,
+  };
+}
+
+async function isLlamaHealthy(host, port) {
+  try {
+    const res = await fetch(`http://${host}:${port}/health`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * オンデマンドで llama-server を一時起動し、fn() 終了後に確実に SIGTERM 停止して RAM を解放する。
+ * - 既に稼働中なら再利用し、終了時に止めない。
+ * - バイナリ/モデルが存在しない場合は安全に { started: false, available: false } を返す。
+ */
+export async function withOnDemandLlamaServer(options = {}, fn) {
+  const {
+    host = '127.0.0.1',
+    port = Number(process.env.MEMORY_PORT || 8080),
+    llamaBin = process.env.BABELEA_LLAMA_BIN || null,
+    modelPath = process.env.BABELEA_LLAMA_MODEL || null,
+    startupTimeoutMs = 30000,
+    threads = 2,
+  } = options;
+
+  if (await isLlamaHealthy(host, port)) {
+    const result = await fn({ host, port, reused: true });
+    return { started: false, available: true, reused: true, result };
+  }
+
+  if (!llamaBin || !modelPath || !existsSync(llamaBin) || !existsSync(modelPath)) {
+    return { started: false, available: false, reused: false, result: null };
+  }
+
+  const child = spawn(
+    'nice',
+    [
+      '-n',
+      '19',
+      llamaBin,
+      '-m',
+      modelPath,
+      '--host',
+      host,
+      '--port',
+      String(port),
+      '-ngl',
+      '0',
+      '-t',
+      String(threads),
+      '-tb',
+      String(threads),
+      '-c',
+      '2048',
+      '-np',
+      '1',
+    ],
+    { stdio: 'ignore' },
+  );
+
+  try {
+    const deadline = Date.now() + startupTimeoutMs;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) break;
+      if (await isLlamaHealthy(host, port)) {
+        ready = true;
+        break;
+      }
+      await sleep(300);
+    }
+    if (!ready) {
+      return { started: false, available: false, reused: false, result: null };
+    }
+    const result = await fn({ host, port, reused: false });
+    return { started: true, available: true, reused: false, result };
+  } finally {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM');
+      await sleep(500);
+      if (child.exitCode === null) {
+        child.kill('SIGKILL');
+      }
+    }
+  }
 }

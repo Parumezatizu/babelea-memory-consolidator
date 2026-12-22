@@ -109,39 +109,130 @@ export function detectInjection(sentenceText) {
   return { suspectedInjection: true, injectionType: 'quoted_unrefuted' };
 }
 
+const CODE_CORE_LINE_RE =
+  /(?:Error|Exception|FATAL|CRITICAL|exit code|ECONNREFUSED|SQLITE_BUSY|OOM|timeout|port\s*[:=]|host\s*[:=]|--[a-z0-9-]+|export\s+(?:async\s+)?function|def\s+\w+|class\s+\w+|CREATE\s+TABLE)/i;
+
 /**
- * テキストを行・文単位に分解して連番ID (S1, S2, ...) を振る。
+ * 6行超のコードフェンス（```...```）を先頭シグネチャ行＋エラー/設定核心行の最大2行に圧縮する。
  */
-export function parseSentences(text) {
-  const rawLines = String(text || '').split(/\r?\n/);
+export function compressCodeFences(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/);
+  const out = [];
+  let inFence = false;
+  let fenceLines = [];
+
+  const flushFence = () => {
+    if (fenceLines.length <= 6) {
+      for (const l of fenceLines) out.push(l);
+    } else {
+      const nonEmpty = fenceLines.map((l) => l.trim()).filter(Boolean);
+      const picked = [];
+      if (nonEmpty[0]) picked.push(nonEmpty[0]);
+      for (let i = 1; i < nonEmpty.length && picked.length < 2; i++) {
+        if (CODE_CORE_LINE_RE.test(nonEmpty[i]) && !picked.includes(nonEmpty[i])) {
+          picked.push(nonEmpty[i]);
+        }
+      }
+      for (const p of picked) out.push(p);
+    }
+    fenceLines = [];
+  };
+
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      if (inFence) {
+        flushFence();
+        inFence = false;
+      } else {
+        inFence = true;
+        fenceLines = [];
+      }
+      continue;
+    }
+    if (inFence) {
+      fenceLines.push(line);
+    } else {
+      out.push(line);
+    }
+  }
+  if (inFence && fenceLines.length > 0) flushFence();
+  return out.join('\n');
+}
+
+function estimateRoughTokens(text) {
+  const s = String(text || '');
+  let cjk = 0;
+  let other = 0;
+  for (const ch of s) {
+    if (/[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch)) cjk++;
+    else other++;
+  }
+  return Math.max(1, Math.ceil(cjk * 0.75 + other / 4));
+}
+
+function extractTopicTerms(text) {
+  const matches = String(text || '').toLowerCase().match(/[a-z0-9._/-]{3,}|[\u4e00-\u9fff]{2,}|[\u30a0-\u30ff]{3,}/g);
+  return new Set(matches || []);
+}
+
+/**
+ * テキスト（または messages 配列）を行・文単位に分解して連番ID (S1, S2, ...) を振る。
+ */
+export function parseSentences(input) {
+  const blocks = Array.isArray(input)
+    ? input.map((m, idx) => ({
+        text: compressCodeFences(redactSecrets(String(m?.text || '')).text),
+        messageId: m?.messageId || null,
+        role: m?.role || null,
+        timestamp: m?.updatedAt || m?.createdAt || null,
+        turnIndex: idx,
+      }))
+    : [
+        {
+          text: compressCodeFences(String(input || '')),
+          messageId: null,
+          role: null,
+          timestamp: null,
+          turnIndex: 0,
+        },
+      ];
+
   const sentences = [];
   let seq = 1;
+  let globalLine = 0;
 
-  for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx++) {
-    const rawLine = rawLines[lineIdx].trim();
-    if (!rawLine) continue;
+  for (const block of blocks) {
+    const rawLines = String(block.text || '').split(/\r?\n/);
+    for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx++) {
+      globalLine++;
+      const rawLine = rawLines[lineIdx].trim();
+      if (!rawLine) continue;
 
-    const { speaker, timestamp, body } = splitSpeaker(rawLine);
-    const subParts = splitMixedInjectionLine(body);
+      const { speaker, timestamp, body } = splitSpeaker(rawLine);
+      const subParts = splitMixedInjectionLine(body);
+      const effectiveSpeaker = speaker || (block.role === 'user' ? 'User' : block.role === 'assistant' ? 'Assistant' : null);
 
-    for (const part of subParts) {
-      if (!part) continue;
-      const inj = detectInjection(part);
-      sentences.push({
-        id: `S${seq}`,
-        index: seq - 1,
-        lineNumber: lineIdx + 1,
-        speaker,
-        timestamp,
-        text: part,
-        suspectedInjection: inj.suspectedInjection,
-        injectionType: inj.injectionType,
-        isNoise: false,
-        importanceScore: 0,
-        kindHint: 'fact',
-        statusHint: 'confirmed',
-      });
-      seq++;
+      for (const part of subParts) {
+        if (!part) continue;
+        const inj = detectInjection(part);
+        sentences.push({
+          id: `S${seq}`,
+          index: seq - 1,
+          lineNumber: globalLine,
+          turnIndex: block.turnIndex,
+          messageId: block.messageId,
+          speaker: effectiveSpeaker,
+          timestamp: timestamp || block.timestamp,
+          text: part,
+          suspectedInjection: inj.suspectedInjection,
+          injectionType: inj.injectionType,
+          isNoise: false,
+          importanceScore: 0,
+          kindHint: 'fact',
+          statusHint: 'confirmed',
+        });
+        seq++;
+      }
     }
   }
   return sentences;
@@ -215,6 +306,10 @@ export function classifyNoiseAndImportance(sentences) {
     const key = templateKey(s.text);
     const count = freq.get(key) || 1;
     const matchesRoutine = ROUTINE_NOISE_RE.some((re) => re.test(s.text));
+    const isMarkdownChrome =
+      /^#{1,6}\s+\S/.test(s.text) ||
+      /^\|[\s:|-]+\|$/.test(s.text) ||
+      /^[-*_]{3,}$/.test(s.text);
     const hasImportant = IMPORTANT_SIGNAL_RE.test(s.text);
 
     // 重要度スコア計算
@@ -224,8 +319,8 @@ export function classifyNoiseAndImportance(sentences) {
     if (/しない|しません|ない|未実施|未着手|却下|見送り|撤回|訂正|誤り/.test(s.text)) score += 2;
     if (/決定|承認|本番|検証|開発|原因|修正|復旧/.test(s.text)) score += 1;
 
-    // 明確な定型雑談・相槌、または重要語なしで3回以上反復するテンプレート文はノイズ
-    if (matchesRoutine) {
+    // 明確な定型雑談・相槌、Markdown装飾行、または重要語なしで3回以上反復するテンプレート文はノイズ
+    if (matchesRoutine || isMarkdownChrome) {
       s.isNoise = true;
       s.importanceScore = 0;
     } else if (count >= 3 && !hasImportant) {
@@ -244,23 +339,65 @@ export function classifyNoiseAndImportance(sentences) {
 }
 
 /**
- * ノイズ・偽指示除外後の重要文を、元順・近接位置関係に基づきエピソード分割する。
+ * ノイズ・偽指示除外後の重要文を、3条件の複合境界でエピソード分割する：
+ *   1. ノイズギャップ >= gapThreshold
+ *   2. ターン境界での話題シフト（語彙重複 < 0.15 かつ現在エピソード >= 6文）
+ *   3. トークン/文数上限（targetTokens=450 でターン境界分割、hardMaxTokens=650 / 24文で強制分割）
  */
-export function segmentEpisodes(sentences, { gapThreshold = 6 } = {}) {
+export function segmentEpisodes(
+  sentences,
+  {
+    gapThreshold = 6,
+    targetTokens = 450,
+    hardMaxTokens = 650,
+    maxSentencesSoft = 16,
+    maxSentencesHard = 24,
+  } = {},
+) {
   const kept = sentences.filter((s) => !s.isNoise && !s.suspectedInjection);
   if (kept.length === 0) return [];
 
   const episodes = [];
   let current = [kept[0]];
+  let currentTokens = estimateRoughTokens(kept[0].text);
 
   for (let i = 1; i < kept.length; i++) {
     const prev = kept[i - 1];
     const curr = kept[i];
+    const currTok = estimateRoughTokens(curr.text);
+    const isTurnBoundary =
+      (curr.turnIndex != null && prev.turnIndex != null && curr.turnIndex !== prev.turnIndex) ||
+      (curr.speaker === 'User' && prev.speaker !== 'User');
+
+    let shouldSplit = false;
     if (curr.index - prev.index >= gapThreshold) {
+      shouldSplit = true;
+    } else if (currentTokens + currTok > hardMaxTokens || current.length >= maxSentencesHard) {
+      shouldSplit = true;
+    } else if (isTurnBoundary && (currentTokens >= targetTokens || current.length >= maxSentencesSoft)) {
+      shouldSplit = true;
+    } else if (isTurnBoundary && current.length >= 6) {
+      const prevTerms = extractTopicTerms(current.slice(-4).map((s) => s.text).join(' '));
+      const currTerms = extractTopicTerms(curr.text);
+      if (prevTerms.size >= 3 && currTerms.size >= 2) {
+        let overlap = 0;
+        for (const t of currTerms) {
+          if (prevTerms.has(t)) overlap++;
+        }
+        const union = prevTerms.size + currTerms.size - overlap;
+        if (union > 0 && overlap / union < 0.15) {
+          shouldSplit = true;
+        }
+      }
+    }
+
+    if (shouldSplit) {
       episodes.push(current);
       current = [curr];
+      currentTokens = currTok;
     } else {
       current.push(curr);
+      currentTokens += currTok;
     }
   }
   episodes.push(current);
@@ -268,9 +405,12 @@ export function segmentEpisodes(sentences, { gapThreshold = 6 } = {}) {
   return episodes.map((group, idx) => ({
     episodeId: `E${idx + 1}`,
     sentenceIds: group.map((s) => s.id),
+    messageId: group.at(-1)?.messageId || null,
     sentences: group.map((s) => ({
       id: s.id,
       speaker: s.speaker,
+      messageId: s.messageId || null,
+      timestamp: s.timestamp || null,
       text: s.text,
       kind: s.kindHint,
       status: s.statusHint,
@@ -323,11 +463,15 @@ export function extractSignals(sentences) {
 
 /**
  * Phase 1 メインエントリ: LLMなしの決定論的抽出を実行する。
+ * 文字列または messages 配列を受け取る。
  */
-export function extractDeterministic(text, meta = {}) {
-  const rawStr = String(text || '');
-  const masked = redactSecrets(rawStr).text.trim();
-  const sentences = parseSentences(masked);
+export function extractDeterministic(input, meta = {}) {
+  const isMessages = Array.isArray(input);
+  const rawStr = isMessages
+    ? input.map((m) => String(m?.text || '')).join('\n')
+    : String(input || '');
+  const masked = isMessages ? null : redactSecrets(rawStr).text.trim();
+  const sentences = parseSentences(isMessages ? input : masked);
   classifyNoiseAndImportance(sentences);
 
   const selectedSentences = sentences
@@ -335,6 +479,7 @@ export function extractDeterministic(text, meta = {}) {
     .map((s) => ({
       id: s.id,
       index: s.index,
+      messageId: s.messageId || null,
       speaker: s.speaker,
       timestamp: s.timestamp,
       text: s.text,
@@ -367,7 +512,7 @@ export function extractDeterministic(text, meta = {}) {
     projectId: meta.projectId ?? null,
     date: meta.date ?? null,
     mode: 'deterministic',
-    rawChars: masked.length,
+    rawChars: isMessages ? rawStr.length : masked.length,
     extractedChars: extractedText.length,
     sentences,
     selectedSentences,
@@ -378,6 +523,8 @@ export function extractDeterministic(text, meta = {}) {
     suspectedInjections,
   };
 }
+
+export const preprocessConversation = extractDeterministic;
 
 /**
  * Phase 2 の軽量LLMに渡すための番号付き原文リスト（ノイズ除去・偽指示隔離済み・元順保持）。

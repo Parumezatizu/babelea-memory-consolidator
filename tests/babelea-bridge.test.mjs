@@ -4,16 +4,21 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
 import {
   assertSafeStoreDir,
+  compileStoreToBpack,
   estimateTokens,
   formatEpisodeForBabelea,
   ingestEpisodes,
   initIsolatedStore,
   runBabeleaDecay,
   runBabeleaTune,
+  searchFederated,
   searchLayered,
 } from '../src/babelea-bridge.mjs';
+import { INDEX_SCHEMA_SQL, tokenizeForIndex, normalizeText } from '../src/vendor/t3-history.mjs';
 
 function makeTempStore() {
   return mkdtempSync(join(tmpdir(), 'babelea-bridge-test-'));
@@ -202,4 +207,188 @@ test('E2E: 隔離ストア初期化・投入・言い換え検索・予算制御
   assert.equal(decayRes.skipped, false);
   assert.equal(decayRes.ok, true);
   assert.match(decayRes.stdout, /mem-decay complete/);
+});
+
+test('.bfacts コンパイル: LLMなしシソーラス検索（「メモリ不足」→ OOM）', (t) => {
+  const storeDir = makeTempStore();
+  t.after(() => {
+    rmSync(storeDir, { recursive: true, force: true });
+  });
+
+  initIsolatedStore(storeDir);
+  ingestEpisodes(storeDir, [
+    {
+      id: 'ep-oom-bfacts',
+      title: '夜間バッチOOM対策',
+      threadId: 'th-oom',
+      messageId: 'msg-1',
+      projectId: 'default',
+      date: '2026-12-21',
+      selectedSentences: [
+        {
+          id: 'S1',
+          speaker: 'Assistant',
+          text: '夜間バッチでOOMが発生したためNode.jsのmax_old_space_sizeを4096に設定した。',
+          kind: 'solution',
+          status: 'confirmed',
+        },
+      ],
+      aliases: [],
+    },
+  ]);
+
+  const compiled = compileStoreToBpack(storeDir);
+  assert.equal(compiled.compiled, true);
+  assert.equal(compiled.corpusPath.endsWith('sleep-corpus.bfacts'), true);
+
+  const res = searchLayered(storeDir, 'メモリ不足', { budget: 256, level: 'L1' });
+  assert.equal(res.hit, true);
+  assert.match(res.pack, /OOM|4096/);
+  assert.equal(res.items[0].id, 'ep-oom-bfacts');
+});
+
+test('クロススレッド矛盾解消: L1は最新60秒のみ、L2(includeHistory)は30秒を履歴保持、環境別ポートは両方維持', (t) => {
+  const storeDir = makeTempStore();
+  t.after(() => {
+    rmSync(storeDir, { recursive: true, force: true });
+  });
+
+  initIsolatedStore(storeDir);
+  ingestEpisodes(storeDir, [
+    {
+      id: 'ep-timeout-1',
+      title: 'APIタイムアウト初期決定',
+      threadId: 'th-1',
+      messageId: 'msg-1',
+      projectId: 'default',
+      date: '2026-12-20',
+      selectedSentences: [
+        {
+          id: 'S1',
+          text: 'APIタイムアウトを30秒に決定した。',
+          kind: 'decision',
+          status: 'confirmed',
+        },
+        {
+          id: 'S2',
+          text: '本番はポート8080で待ち受ける。',
+          kind: 'config_change',
+          status: 'confirmed',
+        },
+      ],
+      aliases: [],
+    },
+    {
+      id: 'ep-timeout-2',
+      title: 'APIタイムアウト変更',
+      threadId: 'th-2',
+      messageId: 'msg-2',
+      projectId: 'default',
+      date: '2026-12-21',
+      selectedSentences: [
+        {
+          id: 'S1',
+          text: 'APIタイムアウトを30秒から60秒へ変更した。',
+          kind: 'config_change',
+          status: 'confirmed',
+        },
+        {
+          id: 'S2',
+          text: '開発はポート3000で待ち受ける。',
+          kind: 'config_change',
+          status: 'confirmed',
+        },
+      ],
+      aliases: [],
+    },
+  ]);
+
+  const compiled = compileStoreToBpack(storeDir);
+  assert.equal(compiled.compiled, true);
+  assert.ok(compiled.supersededCount >= 1);
+
+  const resL1 = searchLayered(storeDir, 'APIタイムアウト', { budget: 256, level: 'L1' });
+  assert.equal(resL1.hit, true);
+  assert.match(resL1.pack, /60秒/);
+  assert.equal(resL1.pack.includes('30秒に決定'), false);
+
+  const resL2 = searchLayered(storeDir, 'APIタイムアウト', { budget: 256, level: 'L2', includeHistory: true });
+  assert.equal(resL2.hit, true);
+  const item60 = resL2.items.find((it) => it.id === 'ep-timeout-2');
+  assert.ok(item60, 'expected ep-timeout-2 in L2 results');
+  assert.ok(Array.isArray(item60.supersededHistory));
+  assert.ok(item60.supersededHistory.some((h) => h.text.includes('30秒') && h.threadId === 'th-1'));
+
+  const portProd = searchLayered(storeDir, '本番 ポート 8080', { budget: 256, level: 'L1' });
+  const portDev = searchLayered(storeDir, '開発 ポート 3000', { budget: 256, level: 'L1' });
+  assert.equal(portProd.hit, true);
+  assert.match(portProd.pack, /8080/);
+  assert.equal(portDev.hit, true);
+  assert.match(portDev.pack, /3000/);
+});
+
+test('searchFederated: project指定検索と historyDbPath フォールバック', (t) => {
+  const storeDir = makeTempStore();
+  t.after(() => {
+    rmSync(storeDir, { recursive: true, force: true });
+  });
+
+  initIsolatedStore(storeDir);
+  ingestEpisodes(storeDir, [
+    {
+      id: 'ep-proj-a',
+      title: 'プロジェクトA仕様',
+      threadId: 'th-a',
+      messageId: 'msg-a',
+      projectId: 'alpha',
+      date: '2026-12-21',
+      selectedSentences: [
+        {
+          id: 'S1',
+          text: 'alphaサービスのタイムアウトは12秒とする。',
+          kind: 'decision',
+          status: 'confirmed',
+        },
+      ],
+      aliases: [],
+    },
+  ]);
+  compileStoreToBpack(storeDir);
+
+  const projRes = searchFederated(storeDir, 'タイムアウト 12秒', { project: 'alpha', level: 'L1', budget: 256 });
+  assert.equal(projRes.hit, true);
+  assert.equal(projRes.project, 'alpha');
+  assert.equal(projRes.searchEngine, 'babelea-project');
+  assert.match(projRes.pack, /12秒/);
+
+  // historyDbPath フォールバック用のミニ SQLite FTS5 を作成
+  const histDir = join(storeDir, 'history');
+  mkdirSync(histDir, { recursive: true });
+  const histDbPath = join(histDir, 't3-history.sqlite');
+  const db = new DatabaseSync(histDbPath);
+  db.exec(INDEX_SCHEMA_SQL);
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('schema_version', '1');
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('message_count', '1');
+  const msgText = '直近数分の未同期会話でクレタ島デプロイ鍵名をbeta-key-77に決めた。';
+  const norm = normalizeText(msgText);
+  const tokens = tokenizeForIndex(msgText);
+  db.prepare(
+    'INSERT INTO messages (id, message_id, thread_id, project_id, project_title, role, created_at, updated_at, text, norm_text, char_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(1, 'm-raw-1', 'th-raw-1', 'default', 'Default', 'user', '2026-12-22T02:00:00Z', '2026-12-22T02:00:00Z', msgText, norm, msgText.length);
+  db.prepare('INSERT INTO messages_fts (rowid, text_tokens, meta_tokens) VALUES (?, ?, ?)').run(1, tokens.join(' '), 'default');
+  const dfStmt = db.prepare('INSERT OR REPLACE INTO token_df (token, df) VALUES (?, ?)');
+  for (const tok of new Set(tokens)) {
+    dfStmt.run(tok, 1);
+  }
+  db.close();
+
+  const fbRes = searchFederated(storeDir, 'クレタ島 デプロイ', {
+    project: 'default',
+    level: 'L1',
+    budget: 256,
+    historyDbPath: histDbPath,
+  });
+  assert.equal(fbRes.hit, true);
+  assert.equal(fbRes.searchEngine, 'raw-history-fallback');
+  assert.match(fbRes.pack, /beta-key-77/);
 });

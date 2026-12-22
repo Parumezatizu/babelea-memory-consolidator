@@ -13,7 +13,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
 function sha256(str) {
@@ -86,24 +86,61 @@ function collectFiles(targetPath, exts) {
 }
 
 /**
- * 1. T3 SQLite アダプタ
+ * 1. T3 SQLite アダプタ（2段階クエリで増分・上限取得を高速化）
  */
-export function loadT3Sqlite(sqlitePath, { projectId = null, maxThreads = 50, minChars = 20 } = {}) {
+export function loadT3Sqlite(
+  sqlitePath,
+  { projectId = null, maxThreads = 50, minChars = 20, sinceUpdatedAt = null } = {},
+) {
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
   try {
-    let sql = `
-      SELECT thread_id, project_id, message_id, role, updated_at, text
+    const cols = db.prepare('PRAGMA table_info(messages)').all();
+    const hasCreatedAt = cols.some((c) => c.name === 'created_at');
+    const filterProject = Boolean(projectId && projectId !== 'all' && projectId !== 'default');
+
+    // Stage 1: 対象 thread_id のみを抽出（全行読み込みを回避）
+    let stage1Sql = `
+      SELECT thread_id, MAX(updated_at) AS latest
       FROM messages
       WHERE role IN ('user', 'assistant') AND text IS NOT NULL AND length(trim(text)) > 0
     `;
-    const params = [];
-    if (projectId && projectId !== 'all' && projectId !== 'default') {
-      sql += ' AND project_id = ?';
-      params.push(projectId);
+    const stage1Params = [];
+    if (filterProject) {
+      stage1Sql += ' AND project_id = ?';
+      stage1Params.push(projectId);
     }
-    sql += ' ORDER BY updated_at ASC';
+    stage1Sql += ' GROUP BY thread_id';
+    if (sinceUpdatedAt) {
+      stage1Sql += ' HAVING MAX(updated_at) > ?';
+      stage1Params.push(String(sinceUpdatedAt));
+    }
+    stage1Sql += ' ORDER BY latest DESC';
+    if (maxThreads > 0) {
+      stage1Sql += ' LIMIT ?';
+      stage1Params.push(maxThreads);
+    }
 
-    const rows = db.prepare(sql).all(...params);
+    const threadRows = db.prepare(stage1Sql).all(...stage1Params);
+    if (threadRows.length === 0) return [];
+
+    // Stage 2: 抽出された thread_id のメッセージのみを取得
+    const threadIds = threadRows.map((r) => r.thread_id);
+    const placeholders = threadIds.map(() => '?').join(', ');
+    const createdAtCol = hasCreatedAt ? 'created_at, ' : '';
+    let stage2Sql = `
+      SELECT thread_id, project_id, message_id, role, ${createdAtCol}updated_at, text
+      FROM messages
+      WHERE thread_id IN (${placeholders})
+        AND role IN ('user', 'assistant') AND text IS NOT NULL AND length(trim(text)) > 0
+    `;
+    const stage2Params = [...threadIds];
+    if (filterProject) {
+      stage2Sql += ' AND project_id = ?';
+      stage2Params.push(projectId);
+    }
+    stage2Sql += ' ORDER BY updated_at ASC';
+
+    const rows = db.prepare(stage2Sql).all(...stage2Params);
     const byThread = new Map();
     for (const r of rows) {
       let t = byThread.get(r.thread_id);
@@ -120,8 +157,9 @@ export function loadT3Sqlite(sqlitePath, { projectId = null, maxThreads = 50, mi
       t.messages.push({
         messageId: r.message_id,
         role: r.role,
-        updatedAt: r.updated_at,
         text: r.text,
+        createdAt: hasCreatedAt ? (r.created_at ?? r.updated_at) : r.updated_at,
+        updatedAt: r.updated_at,
       });
     }
     return finalizeThreads(byThread, { maxThreads, minChars });
@@ -319,4 +357,38 @@ export function loadThreads(inputPath, options = {}) {
   }
   if (format === 'markdown') return loadMarkdownLogs(inputPath, options);
   throw new Error(`Unsupported log format: ${format}`);
+}
+
+/**
+ * 複数ソースを統合して読み込む。存在しないパスは警告なしでスキップする。
+ */
+export function loadThreadsFromSources(sources, options = {}) {
+  if (!Array.isArray(sources) || sources.length === 0) return [];
+  const byKey = new Map();
+
+  for (const src of sources) {
+    if (!src) continue;
+    const entry = typeof src === 'string' ? { path: src, format: 'auto' } : src;
+    const sourcePath = entry.path;
+    if (!sourcePath || !existsSync(sourcePath)) continue;
+
+    const threads = loadThreads(sourcePath, {
+      ...options,
+      ...entry,
+      format: entry.format || 'auto',
+    });
+    for (const t of threads) {
+      const key = `${t.projectId || 'default'}\0${t.threadId}`;
+      const prev = byKey.get(key);
+      if (!prev || String(t.latestUpdatedAt || '') > String(prev.latestUpdatedAt || '')) {
+        byKey.set(key, t);
+      }
+    }
+  }
+
+  const merged = Array.from(byKey.values()).sort((a, b) =>
+    String(b.latestUpdatedAt || '').localeCompare(String(a.latestUpdatedAt || '')),
+  );
+  const maxThreads = options.maxThreads ?? 0;
+  return maxThreads > 0 ? merged.slice(0, maxThreads) : merged;
 }

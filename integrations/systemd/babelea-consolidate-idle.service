@@ -1,0 +1,9 @@
+[Unit]
+Description=Babelea Memory Consolidator (Idle Enrichment)
+After=default.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/ABS/PATH/TO/babelea-memory-consolidator/bin/run-node24.sh /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs enrich --max-threads 10

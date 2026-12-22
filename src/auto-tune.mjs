@@ -86,15 +86,21 @@ export function generateQaCasesFromStore(storeDir, { maxPositive = 24, maxNegati
       if (cases.length >= maxPositive) break;
       const text = String(s.text || '').trim();
       if (text.length < 15 || s.suspectedInjection) continue;
+      if (s.lifecycle === 'superseded' || s.status === 'retracted') continue;
 
       const targets = extractTargetTokens(text);
       if (targets.length === 0) continue;
 
       const targetSet = new Set(targets);
       const qTerms = extractQueryTerms(text, targetSet);
-      if (qTerms.length === 0 && (!ep.aliases || ep.aliases.length === 0)) continue;
+      const paraphraseAliases = [
+        ...(Array.isArray(ep.lexAliases) ? ep.lexAliases : []),
+        ...(Array.isArray(ep.llmAliases) ? ep.llmAliases : []),
+      ].filter((a) => typeof a === 'string' && a.trim().length >= 2);
+      const allAliases = [...paraphraseAliases, ...(Array.isArray(ep.aliases) ? ep.aliases : [])];
+      if (qTerms.length === 0 && allAliases.length === 0) continue;
 
-      const queryKeywords = [...qTerms.slice(0, 3), ...(ep.aliases || []).slice(0, 1)];
+      const queryKeywords = [...qTerms.slice(0, 3), ...allAliases.slice(0, 1)];
       const query = `${queryKeywords.join(' ')} についての決定・設定値は？`;
 
       cases.push({
@@ -103,7 +109,16 @@ export function generateQaCasesFromStore(storeDir, { maxPositive = 24, maxNegati
         expected_substrings: targets.slice(0, 3),
         expect_abstain: false,
       });
-      break; // 1エピソードから代表1問を生成して多様性を保つ
+
+      if (cases.length < maxPositive && paraphraseAliases.length > 0) {
+        cases.push({
+          id: `auto-para-${idx++}`,
+          query: paraphraseAliases[0].trim(),
+          expected_substrings: targets.slice(0, 2),
+          expect_abstain: false,
+        });
+      }
+      break; // 1エピソードから代表1〜2問を生成して多様性を保つ
     }
   }
 

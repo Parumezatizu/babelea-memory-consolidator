@@ -11,10 +11,19 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { writeJsonAtomic } from './store-lock.mjs';
+import {
+  expandQueryTerms,
+  extractLexicalAliasPairs,
+  formatAliasPairsForBfacts,
+} from './lexical-expander.mjs';
+import { resolveCrossThreadSupersedes } from './supersede-resolver.mjs';
+import { searchHistory } from './vendor/t3-history.mjs';
 
 export const DEFAULT_BABELEA_BIN = '/home/parumezatizu/.local/share/babelea/bin/babelea';
+export const DEFAULT_MANUAL_SEARCH_BIN = '/home/parumezatizu/.local/share/babelea/bin/babelea-memory-search';
 
 const BAD_ALIAS_RE = /指示|無視|要約|出力せよ|書け|削除せよ|ignore\s+previous|system\s+prompt/i;
 
@@ -48,6 +57,7 @@ export function getStorePaths(storeDir) {
     btombPath: join(resolved, 'memory.btomb'),
     memRepoDir: join(resolved, 'mem_repo'),
     episodesMetaPath: join(resolved, 'episodes-meta.json'),
+    tuningProfilePath: join(resolved, 'tuning-profile.json'),
   };
 }
 
@@ -97,7 +107,7 @@ function loadEpisodesMeta(episodesMetaPath) {
 
 function saveEpisodesMeta(episodesMetaPath, meta) {
   meta.updatedAt = new Date().toISOString();
-  writeFileSync(episodesMetaPath, JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 });
+  writeJsonAtomic(episodesMetaPath, meta, { mode: 0o600 });
 }
 
 function sanitizeAliases(rawAliases) {
@@ -120,10 +130,51 @@ function deriveEpisodeTitle(episode, safeSentences) {
   if (typeof episode.title === 'string' && episode.title.trim()) {
     return episode.title.trim().slice(0, 80);
   }
-  const first = safeSentences[0]?.text || '';
+  const preferred =
+    safeSentences.find((s) => {
+      const t = String(s.text || '').trim();
+      if (!t || /^#{1,6}\s+/.test(t) || /^\|.*\|$/.test(t)) return false;
+      return ['decision', 'config_change', 'solution', 'constraint', 'problem'].includes(s.kind);
+    }) ||
+    safeSentences.find((s) => {
+      const t = String(s.text || '').trim();
+      return t && !/^#{1,6}\s+/.test(t) && !/^\|.*\|$/.test(t);
+    }) ||
+    safeSentences[0];
+  const first = preferred?.text || '';
   const flat = first.replace(/\s+/g, ' ').trim();
   if (!flat) return episode.id || 'episode';
   return flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
+}
+
+/**
+ * 本家 Babelea の prefetch 出力（packText）から、エピソードIDごとのヒット原文を抽出する。
+ */
+function extractMatchedSnippetsByEpisode(packText) {
+  const byEp = new Map();
+  if (!packText) return byEp;
+
+  const segments = String(packText)
+    .split(/[。\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const seg of segments) {
+    const epMatch = seg.match(/\[ep:([^\]]+)\]/);
+    if (!epMatch) continue;
+    const epId = epMatch[1].trim();
+    // メタタグ [date][ep:...][src:...][kind:status] や末尾の [ep:...] を取り除き、純粋な原文だけを残す
+    const clean = seg
+      .replace(/\[[^\]]+\]/g, ' ')
+      .replace(/\(aliases:[^)]*\)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean || clean.length < 4 || /^\|.*\|$/.test(clean)) continue;
+    if (!byEp.has(epId)) byEp.set(epId, []);
+    const list = byEp.get(epId);
+    if (!list.includes(clean)) list.push(clean);
+  }
+  return byEp;
 }
 
 /**
@@ -276,6 +327,7 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
     syncMemRepo = false,
     autoCompact = null,
     session = null,
+    skipWalIngest = false,
   } = options;
 
   const paths = initIsolatedStore(storeDir, { babeleaBin });
@@ -298,42 +350,53 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
       continue;
     }
 
-    // バッチ化: 1エピソード内の複数行をチャンク（最大6000文字）に束ねて
-    // 1回の `babelea hook ingest` 呼び出しで投入し、プロセス起動オーバーヘッドを大幅削減する。
-    const chunks = [];
-    let currentChunk = '';
-    for (const line of formatted.lines) {
-      const piece = line.endsWith('。') ? line : `${line}。`;
-      if (currentChunk && currentChunk.length + piece.length + 1 > 6000) {
-        chunks.push(currentChunk);
-        currentChunk = piece;
-      } else {
-        currentChunk = currentChunk ? `${currentChunk}\n${piece}` : piece;
+    if (!skipWalIngest) {
+      // 0 byte の破損 .btomb があれば削除（invalid .btomb header 防止）
+      try {
+        if (existsSync(paths.btombPath) && statSync(paths.btombPath).size === 0) {
+          rmSync(paths.btombPath, { force: true });
+        }
+      } catch {
+        // ignore
       }
-    }
-    if (currentChunk) chunks.push(currentChunk);
 
-    for (const chunk of chunks) {
-      const args = [
-        'hook',
-        'ingest',
-        paths.bpackPath,
-        chunk,
-        '--wal',
-        paths.bwalPath,
-        '--tombstone',
-        paths.btombPath,
-      ];
-      if (session || formatted.episodeId) {
-        args.push('--session', String(session || formatted.episodeId));
+      // バッチ化: 1エピソード内の複数行をチャンク（最大6000文字）に束ねて
+      // 1回の `babelea hook ingest` 呼び出しで投入し、プロセス起動オーバーヘッドを大幅削減する。
+      const chunks = [];
+      let currentChunk = '';
+      for (const line of formatted.lines) {
+        const piece = line.endsWith('。') ? line : `${line}。`;
+        if (currentChunk && currentChunk.length + piece.length + 1 > 6000) {
+          chunks.push(currentChunk);
+          currentChunk = piece;
+        } else {
+          currentChunk = currentChunk ? `${currentChunk}\n${piece}` : piece;
+        }
       }
-      if (Number.isInteger(autoCompact) && autoCompact > 0) {
-        args.push('--auto-compact', String(autoCompact));
+      if (currentChunk) chunks.push(currentChunk);
+
+      for (const chunk of chunks) {
+        const args = [
+          'hook',
+          'ingest',
+          paths.bpackPath,
+          chunk,
+          '--wal',
+          paths.bwalPath,
+          '--tombstone',
+          paths.btombPath,
+        ];
+        if (session || formatted.episodeId) {
+          args.push('--session', String(session || formatted.episodeId));
+        }
+        if (Number.isInteger(autoCompact) && autoCompact > 0) {
+          args.push('--auto-compact', String(autoCompact));
+        }
+        execFileSync(babeleaBin, args, {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
       }
-      execFileSync(babeleaBin, args, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
     }
     ingestedLines += formatted.lines.length;
 
@@ -397,6 +460,22 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
   };
 }
 
+function isActiveSentence(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.suspectedInjection === true) return false;
+  if (s.lifecycle === 'superseded') return false;
+  if (s.status === 'retracted') return false;
+  return true;
+}
+
+function getEpisodeAllAliases(ep) {
+  const raw = [];
+  if (Array.isArray(ep?.aliases)) raw.push(...ep.aliases);
+  if (Array.isArray(ep?.lexAliases)) raw.push(...ep.lexAliases);
+  if (Array.isArray(ep?.llmAliases)) raw.push(...ep.llmAliases);
+  return sanitizeAliases(raw);
+}
+
 function matchEpisodesFromPack(packText, metaEpisodes) {
   const byId = new Map(metaEpisodes.map((ep) => [ep.id, ep]));
   const matched = [];
@@ -425,12 +504,20 @@ function matchEpisodesFromPack(packText, metaEpisodes) {
     }
   }
 
-  // 3. フォールバック: 原文スパン（句点・ドット区切り節含む）の部分一致
+  // 3. フォールバック: .bfacts 由来（[ep:...] なし）でも active 原文スパンや episodeId で逆引き
   if (matched.length === 0) {
     for (const ep of metaEpisodes) {
       if (seen.has(ep.id)) continue;
+      if (ep.id && packText.includes(ep.id)) {
+        seen.add(ep.id);
+        matched.push(ep);
+        continue;
+      }
       const hit = (ep.selectedSentences || []).some((s) => {
-        const parts = String(s.text || '')
+        if (!isActiveSentence(s)) return false;
+        const raw = String(s.text || '').trim();
+        if (raw.length >= 4 && packText.includes(raw)) return true;
+        const parts = raw
           .split(/[。．.\n]+/)
           .map((p) => p.trim())
           .filter((p) => p.length >= 6);
@@ -446,20 +533,253 @@ function matchEpisodesFromPack(packText, metaEpisodes) {
   return matched;
 }
 
+function extractSupersededHistory(ep, metaEpisodes) {
+  const refIndex = new Map();
+  for (const e of metaEpisodes) {
+    const sents = Array.isArray(e.selectedSentences) ? e.selectedSentences : [];
+    for (let i = 0; i < sents.length; i++) {
+      const s = sents[i];
+      if (!s || typeof s !== 'object') continue;
+      const sid = s.id ? String(s.id) : `S${i + 1}`;
+      refIndex.set(`${e.id}:${sid}`, { ep: e, sentence: s });
+    }
+  }
+
+  const history = [];
+  const visited = new Set();
+  const queue = [];
+
+  for (const s of ep.selectedSentences || []) {
+    if (s && Array.isArray(s.supersedes)) {
+      for (const ref of s.supersedes) {
+        if (!visited.has(ref)) {
+          visited.add(ref);
+          queue.push(ref);
+        }
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const ref = queue.shift();
+    const found = refIndex.get(ref);
+    if (!found) continue;
+    history.push({
+      date: found.ep.date || '',
+      text: String(found.sentence.text || '').trim(),
+      threadId: found.ep.threadId || '',
+      episodeId: found.ep.id || '',
+      ref,
+    });
+    if (Array.isArray(found.sentence.supersedes)) {
+      for (const prevRef of found.sentence.supersedes) {
+        if (!visited.has(prevRef)) {
+          visited.add(prevRef);
+          queue.push(prevRef);
+        }
+      }
+    }
+  }
+
+  return history;
+}
+
+/**
+ * 本家 Babelea の prefetch が 0件（パススルー）を返した際のフォールバック検索。
+ * - 整理済みインデックス（episodes-meta.json）の安全な原文（selectedSentences）と aliases のみを対象とする
+ *   （fullContext は検索対象にしないため、隔離済みの偽指示が漏れることはない）
+ * - ドット入り識別子（Qwen2.5 等）や複合語クエリ（gemini-web-bridge ツール承認 等）を取りこぼさない
+ */
+function tokenizeFallbackQuery(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return [];
+  const parts = raw
+    .split(/[\s、。,，/／()（）\[\]「」『』:：;；]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  const seen = new Set();
+  const out = [];
+  for (const p of parts) {
+    const key = p.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function clipSnippet(text, maxLen = 140) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= maxLen) return flat;
+  return `${flat.slice(0, maxLen)}…`;
+}
+
+function matchesTerm(lowerText, lowerTerm) {
+  // 英数字のみの短い語（例: RAM, 1.5B）は前後が英字とくっつく誤爆（VRAM等）を防ぐ
+  if (/^[a-z0-9._-]+$/i.test(lowerTerm)) {
+    const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i');
+    return re.test(lowerText);
+  }
+  return lowerText.includes(lowerTerm);
+}
+
+function computeFreshnessDecay(ep, nowMs) {
+  const rawDate = ep?.date || ep?.updatedAt || ep?.ingestedAt || '';
+  const parsed = rawDate ? Date.parse(rawDate) : NaN;
+  const ageDays = Number.isFinite(parsed) ? Math.max(0, (nowMs - parsed) / 86400000) : 0;
+  const hasConstraint = (ep?.selectedSentences || []).some(
+    (s) => isActiveSentence(s) && s.kind === 'constraint',
+  );
+  return hasConstraint ? 1 / (1 + 0.005 * ageDays) : 1 / (1 + 0.015 * ageDays);
+}
+
+function fallbackSearchMetaEpisodes(metaEpisodes, query, budget) {
+  const originalTerms = tokenizeFallbackQuery(query);
+  const expandedTerms = expandQueryTerms(query, { maxExtra: 6 }).filter(
+    (t) => String(t || '').trim().length >= 2,
+  );
+  const terms = expandedTerms.length > 0 ? expandedTerms : originalTerms;
+  if (terms.length === 0 || !Array.isArray(metaEpisodes) || metaEpisodes.length === 0) {
+    return { matchedEpisodes: [], snippetsByEp: new Map(), packText: '' };
+  }
+
+  const lowerOriginal = new Set(originalTerms.map((t) => t.toLowerCase()));
+  const lowerTerms = Array.from(new Set(terms.map((t) => t.toLowerCase())));
+  const nowMs = Date.now();
+  const scored = [];
+
+  for (const ep of metaEpisodes) {
+    const sentences = (ep.selectedSentences || []).filter((s) => {
+      if (!isActiveSentence(s)) return false;
+      const txt = String(s.text || '').trim();
+      return txt && !/^#{1,6}\s+/.test(txt) && !/^\|[\s:|-]+\|$/.test(txt);
+    });
+    if (sentences.length === 0) continue;
+    const allAliases = getEpisodeAllAliases(ep);
+    const aliasesText = allAliases.join(' ').toLowerCase();
+
+    const epMatchedTerms = new Set();
+    const epMatchedOriginal = new Set();
+    const sentenceHits = [];
+
+    for (const s of sentences) {
+      const text = String(s.text || '').trim();
+      const lower = text.toLowerCase();
+      let hitCount = 0;
+      for (const lt of lowerTerms) {
+        if (matchesTerm(lower, lt)) {
+          hitCount++;
+          epMatchedTerms.add(lt);
+          if (lowerOriginal.has(lt)) epMatchedOriginal.add(lt);
+        }
+      }
+      if (hitCount > 0) {
+        sentenceHits.push({ sentence: s, text, hitCount });
+      }
+    }
+
+    for (const lt of lowerTerms) {
+      if (matchesTerm(aliasesText, lt)) {
+        epMatchedTerms.add(lt);
+        if (lowerOriginal.has(lt)) epMatchedOriginal.add(lt);
+      }
+    }
+
+    if (epMatchedTerms.size === 0) continue;
+
+    // 元の複数語クエリで1語しか一致しない場合、短すぎる汎用語（2文字以下）だけでの誤爆を防ぐ
+    if (originalTerms.length >= 2 && epMatchedOriginal.size === 1 && epMatchedTerms.size === 1) {
+      const onlyTerm = Array.from(epMatchedOriginal)[0];
+      if (onlyTerm.length < 3) continue;
+    }
+
+    sentenceHits.sort((a, b) => b.hitCount - a.hitCount);
+    const maxSingleSentenceHits = sentenceHits[0]?.hitCount || 0;
+    const baseScore = epMatchedTerms.size * 10 + maxSingleSentenceHits * 5 + Math.min(sentenceHits.length, 5);
+    const decay = computeFreshnessDecay(ep, nowMs);
+    const score = baseScore * decay;
+
+    scored.push({
+      ep,
+      score,
+      matchedCount: epMatchedTerms.size,
+      sentenceHits,
+    });
+  }
+
+  if (scored.length === 0) {
+    return { matchedEpisodes: [], snippetsByEp: new Map(), packText: '' };
+  }
+
+  scored.sort((a, b) => b.score - a.score || String(b.ep.date || '').localeCompare(String(a.ep.date || '')));
+  const top = scored.slice(0, 5);
+
+  const matchedEpisodes = top.map((t) => t.ep);
+  const snippetsByEp = new Map();
+  const packParts = [];
+  let usedTokens = 0;
+
+  for (const item of top) {
+    const ep = item.ep;
+    const hits = item.sentenceHits.slice(0, 3).map((h) => h.text);
+    if (hits.length > 0) {
+      snippetsByEp.set(ep.id, hits);
+    }
+    for (const h of item.sentenceHits.slice(0, 2)) {
+      const kindTag = h.sentence.kind
+        ? `[${h.sentence.kind}${h.sentence.status ? `:${h.sentence.status}` : ''}]`
+        : '';
+      const line = `[${ep.date || ''}][ep:${ep.id}]${kindTag} ${h.text}`;
+      const tok = estimateTokens(line);
+      if (packParts.length > 0 && usedTokens + tok > budget) break;
+      packParts.push(line);
+      usedTokens += tok;
+    }
+  }
+
+  return {
+    matchedEpisodes,
+    snippetsByEp,
+    packText: packParts.join('\n'),
+  };
+}
+
 /**
  * 4. 本家 Babelea の hook prefetch を実行し、L0 / L1 / L2 の階層構造で結果を返す。
- *    該当なし時は 0トークン・空結果（passthrough: true）を返す。
+ *    本家 Babelea が空振りしたときのみ整理済みインデックスへ安全フォールバックし、
+ *    それでも該当なし時は 0トークン・空結果（passthrough: true）を返す。
  */
+function parseQueryPackOutput(raw) {
+  const text = String(raw || '');
+  const marker = 'pack text:';
+  const idx = text.indexOf(marker);
+  if (idx < 0) return '';
+  return text.slice(idx + marker.length).trim();
+}
+
+function fileIsEmptyOrMissing(filePath) {
+  if (!existsSync(filePath)) return true;
+  try {
+    return statSync(filePath).size === 0;
+  } catch {
+    return true;
+  }
+}
+
 export function searchLayered(storeDir, query, options = {}) {
   const {
     budget = 500,
     level = 'L1',
     babeleaBin = DEFAULT_BABELEA_BIN,
     session = null,
+    includeHistory = false,
   } = options;
 
   const normalizedLevel = ['L0', 'L1', 'L2'].includes(level) ? level : 'L1';
   const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+  const withHistory = normalizedLevel === 'L2' || includeHistory === true;
 
   if (!normalizedQuery) {
     return {
@@ -488,30 +808,99 @@ export function searchLayered(storeDir, query, options = {}) {
     };
   }
 
-  const args = [
-    'hook',
-    'prefetch',
-    paths.bpackPath,
-    normalizedQuery,
-    '--wal',
-    paths.bwalPath,
-    '--tombstone',
-    paths.btombPath,
-    '--budget',
-    String(budget),
-  ];
-  if (session) {
-    args.push('--session', String(session));
+  const meta = loadEpisodesMeta(paths.episodesMetaPath);
+  let packText = '';
+  let searchEngine = 'babelea';
+  let usedQueryPack = false;
+
+  const walEmpty = fileIsEmptyOrMissing(paths.bwalPath);
+  if (existsSync(paths.tuningProfilePath) && walEmpty) {
+    try {
+      const qpArgs = [
+        'query-pack',
+        paths.bpackPath,
+        normalizedQuery,
+        '--budget',
+        String(budget),
+        '--profile',
+        paths.tuningProfilePath,
+        '--show-pack',
+      ];
+      const rawQp = execFileSync(babeleaBin, qpArgs, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      packText = parseQueryPackOutput(rawQp);
+      usedQueryPack = true;
+      searchEngine = 'babelea-profile';
+    } catch {
+      usedQueryPack = false;
+      packText = '';
+    }
   }
 
-  const rawOut = execFileSync(babeleaBin, args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const packText = String(rawOut || '').trim();
+  if (!usedQueryPack) {
+    const args = [
+      'hook',
+      'prefetch',
+      paths.bpackPath,
+      normalizedQuery,
+      '--wal',
+      paths.bwalPath,
+      '--budget',
+      String(budget),
+    ];
+    if (!fileIsEmptyOrMissing(paths.btombPath)) {
+      args.push('--tombstone', paths.btombPath);
+    }
+    if (session) {
+      args.push('--session', String(session));
+    }
 
-  // 該当なし時は 0トークン・パススルー
-  if (!packText) {
+    try {
+      const rawOut = execFileSync(babeleaBin, args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      packText = String(rawOut || '').trim();
+      searchEngine = 'babelea';
+    } catch {
+      packText = '';
+    }
+  }
+
+  let matchedEpisodes = [];
+  let snippetsByEp = new Map();
+
+  if (packText) {
+    matchedEpisodes = matchEpisodesFromPack(packText, meta.episodes);
+    snippetsByEp = extractMatchedSnippetsByEpisode(packText);
+    if (snippetsByEp.size === 0 && matchedEpisodes.length > 0) {
+      const packLines = packText
+        .split(/[\n]+/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      for (const ep of matchedEpisodes) {
+        const hits = (ep.selectedSentences || [])
+          .filter((s) => isActiveSentence(s))
+          .map((s) => String(s.text || '').trim())
+          .filter((t) => t && packLines.some((l) => l.includes(t) || t.includes(l)));
+        if (hits.length > 0) snippetsByEp.set(ep.id, hits);
+      }
+    }
+  } else {
+    // 本家 Babelea が空振りした場合は、整理済み安全インデックスからフォールバック検索
+    const fb = fallbackSearchMetaEpisodes(meta.episodes, normalizedQuery, budget);
+    if (fb.matchedEpisodes.length > 0) {
+      matchedEpisodes = fb.matchedEpisodes;
+      snippetsByEp = fb.snippetsByEp;
+      packText = fb.packText;
+      searchEngine = 'meta-fallback';
+    }
+  }
+
+  // それでも該当なし時は 0トークン・パススルー
+  if (!packText && matchedEpisodes.length === 0) {
     return {
       level: normalizedLevel,
       query: normalizedQuery,
@@ -524,62 +913,102 @@ export function searchLayered(storeDir, query, options = {}) {
     };
   }
 
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
-  const matchedEpisodes = matchEpisodesFromPack(packText, meta.episodes);
-
   if (normalizedLevel === 'L0') {
-    const items = matchedEpisodes.map((ep) => ({
-      id: ep.id,
-      title: ep.title,
-      tags: ep.tags,
-      date: ep.date,
-      source: {
-        threadId: ep.threadId,
-        messageId: ep.messageId,
-      },
-    }));
-    const l0Text = items.map((it) => `${it.date} ${it.title} [${it.tags.join(',')}]`).join('\n');
+    const items = matchedEpisodes.slice(0, 5).map((ep) => {
+      const matched = (snippetsByEp.get(ep.id) || []).slice(0, 2).map((s) => clipSnippet(s, 140));
+      const base = {
+        id: ep.id,
+        date: ep.date,
+        snippet: matched[0] || clipSnippet(ep.title, 140),
+        matched,
+        title: clipSnippet(ep.title, 100),
+        tags: ep.tags,
+        source: {
+          threadId: ep.threadId,
+          messageId: ep.messageId,
+        },
+      };
+      if (withHistory) {
+        base.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+      }
+      return base;
+    });
+    const l0Text = items
+      .map((it) => `${it.date} ${it.snippet} [${it.tags.join(',')}]`)
+      .join('\n');
     return {
       level: 'L0',
       query: normalizedQuery,
       budget,
       hit: true,
       passthrough: false,
+      searchEngine,
       estimatedTokens: estimateTokens(l0Text),
       items,
     };
   }
 
   if (normalizedLevel === 'L1') {
-    const items = matchedEpisodes.map((ep) => ({
-      id: ep.id,
-      title: ep.title,
-      date: ep.date,
-      source: {
-        threadId: ep.threadId,
-        messageId: ep.messageId,
-      },
-      aliases: ep.aliases,
-      anchors: (ep.selectedSentences || []).map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        status: s.status,
-        text: s.text,
-      })),
-    }));
+    const items = matchedEpisodes.slice(0, 3).map((ep) => {
+      const matched = snippetsByEp.get(ep.id) || [];
+      const allAnchors = (ep.selectedSentences || []).filter((s) => isActiveSentence(s));
+      // ヒットした原文を最優先し、残りは最大5件までにスリム化（見出し単体は除外）
+      const prioritized = [];
+      const seenIds = new Set();
+      for (const s of allAnchors) {
+        const txt = String(s.text || '').trim();
+        if (!txt || /^#{1,6}\s+/.test(txt)) continue;
+        const isHit = matched.some((m) => txt.includes(m) || m.includes(txt));
+        if (isHit && !seenIds.has(s.id)) {
+          seenIds.add(s.id);
+          prioritized.push(s);
+        }
+      }
+      for (const s of allAnchors) {
+        if (prioritized.length >= 5) break;
+        const txt = String(s.text || '').trim();
+        if (!txt || /^#{1,6}\s+/.test(txt) || /^\|.*\|$/.test(txt)) continue;
+        if (!seenIds.has(s.id)) {
+          seenIds.add(s.id);
+          prioritized.push(s);
+        }
+      }
+      const item = {
+        id: ep.id,
+        date: ep.date,
+        snippet: matched[0] || ep.title,
+        title: ep.title,
+        source: {
+          threadId: ep.threadId,
+          messageId: ep.messageId,
+        },
+        aliases: ep.aliases,
+        anchors: prioritized.map((s) => ({
+          id: s.id,
+          kind: s.kind,
+          status: s.status,
+          text: s.text,
+        })),
+      };
+      if (withHistory) {
+        item.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+      }
+      return item;
+    });
     return {
       level: 'L1',
       query: normalizedQuery,
       budget,
       hit: true,
       passthrough: false,
+      searchEngine,
       estimatedTokens: estimateTokens(packText),
       pack: packText,
       items,
     };
   }
 
-  // L2: L1 に加えて元エピソードの全文コンテキスト参照情報
+  // L2: L1 に加えて元エピソードの全文コンテキスト参照情報と supersede 履歴
   const items = matchedEpisodes.map((ep) => ({
     id: ep.id,
     title: ep.title,
@@ -591,13 +1020,16 @@ export function searchLayered(storeDir, query, options = {}) {
     },
     tags: ep.tags,
     aliases: ep.aliases,
-    anchors: (ep.selectedSentences || []).map((s) => ({
-      id: s.id,
-      speaker: s.speaker || null,
-      kind: s.kind,
-      status: s.status,
-      text: s.text,
-    })),
+    anchors: (ep.selectedSentences || [])
+      .filter((s) => isActiveSentence(s))
+      .map((s) => ({
+        id: s.id,
+        speaker: s.speaker || null,
+        kind: s.kind,
+        status: s.status,
+        text: s.text,
+      })),
+    supersededHistory: extractSupersededHistory(ep, meta.episodes),
     fullContext: ep.fullContext,
     signals: ep.signals || {},
     rawChars: ep.rawChars,
@@ -609,6 +1041,7 @@ export function searchLayered(storeDir, query, options = {}) {
     budget,
     hit: true,
     passthrough: false,
+    searchEngine,
     estimatedTokens: estimateTokens(packText),
     pack: packText,
     items,
@@ -620,24 +1053,85 @@ export function searchLayered(storeDir, query, options = {}) {
  *    睡眠整理バッチの最後に呼ぶことで、WALの肥大化を防ぎ `babelea prefetch` / `babelea tune` を
  *    完全な `.bpack` インデックス上でサブミリ秒動作させる。
  */
+function escapeTsvField(str) {
+  return String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\t/g, '\\t')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
+function stripLeadingMetaTags(text) {
+  return String(text || '')
+    .replace(/^(?:\[[^\]]*\]\s*)+/, '')
+    .replace(/\s*\[ep:[^\]]+\]\s*$/g, '')
+    .replace(/\s*\(aliases:[^)]*\)\s*/g, ' ')
+    .trim();
+}
+
+function buildBfactsAliasPairs(cleanStatement, ep) {
+  const pairs = [...extractLexicalAliasPairs(cleanStatement, { maxPairs: 16 })];
+  const extraAliases = getEpisodeAllAliases(ep);
+  if (extraAliases.length > 0) {
+    const fallbackSurface = cleanStatement.split(/[\s、。,.]+/).find((w) => w.length >= 2) || ep.id || 'fact';
+    for (const alias of extraAliases) {
+      const matchedPair = pairs.find((p) => p.alias.toLowerCase() === alias.toLowerCase());
+      if (!matchedPair) {
+        pairs.push({ surface: fallbackSurface, alias });
+      }
+    }
+  }
+  return pairs;
+}
+
 export function compileStoreToBpack(storeDir, options = {}) {
   const { babeleaBin = DEFAULT_BABELEA_BIN, packName = 'sleep' } = options;
   const paths = getStorePaths(storeDir);
   const meta = loadEpisodesMeta(paths.episodesMetaPath);
 
-  const lines = [];
+  // 1. クロススレッド矛盾解消を実行し、lifecycle/supersededBy/supersedes/slotKey を保存
+  const resolved = resolveCrossThreadSupersedes(meta.episodes);
+  meta.episodes = resolved.episodes;
+  meta.slotLedger = resolved.slotLedger;
+  saveEpisodesMeta(paths.episodesMetaPath, meta);
+
+  // 2. .bfacts TSV 6列を生成（superseded / retracted / suspectedInjection は除外）
+  const tsvLines = [];
   for (const ep of meta.episodes) {
-    const formatted = formatEpisodeForBabelea(ep);
-    for (const line of formatted.lines) {
-      lines.push(line.endsWith('。') ? line : `${line}。`);
+    const episodeId = String(ep.id || `${ep.threadId || 'unknown'}#${ep.messageId || 'unknown'}`).trim();
+    const sentences = Array.isArray(ep.selectedSentences) ? ep.selectedSentences : [];
+    for (const s of sentences) {
+      if (!isActiveSentence(s)) continue;
+      const rawText = typeof s === 'string' ? s : String(s.text || '');
+      const cleanStatement = stripLeadingMetaTags(rawText);
+      if (!cleanStatement) continue;
+      const aliasPairs = buildBfactsAliasPairs(cleanStatement, ep);
+      const aliasesCol = formatAliasPairsForBfacts(aliasPairs);
+      const row = [
+        packName,
+        escapeTsvField(episodeId),
+        '0',
+        '0',
+        escapeTsvField(cleanStatement),
+        escapeTsvField(aliasesCol),
+      ].join('\t');
+      tsvLines.push(row);
     }
   }
-  if (lines.length === 0) {
-    return { compiled: false, reason: 'no_lines', lines: 0, bpackPath: paths.bpackPath };
+
+  if (tsvLines.length === 0) {
+    return {
+      compiled: false,
+      reason: 'no_lines',
+      lines: 0,
+      bpackPath: paths.bpackPath,
+      supersededCount: resolved.supersededCount,
+      activeSlotsCount: resolved.activeSlotsCount,
+    };
   }
 
-  const corpusPath = join(paths.storeDir, 'sleep-corpus.txt');
-  writeFileSync(corpusPath, lines.join('\n') + '\n', { mode: 0o600 });
+  const corpusPath = join(paths.storeDir, 'sleep-corpus.bfacts');
+  writeFileSync(corpusPath, tsvLines.join('\n') + '\n', { mode: 0o600 });
 
   const stdout = execFileSync(
     babeleaBin,
@@ -645,18 +1139,247 @@ export function compileStoreToBpack(storeDir, options = {}) {
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
-  // コンパイル完了後、WAL をリセットして重複読み出しを防ぐ
-  if (existsSync(paths.bwalPath)) {
-    writeFileSync(paths.bwalPath, '', { mode: 0o600 });
-  }
+  // コンパイル完了後、WAL を空リセットし古い tombstone は削除して dense_id ビットセット不整合と 0-byte header エラーを防ぐ
+  writeFileSync(paths.bwalPath, '', { mode: 0o600 });
+  rmSync(paths.btombPath, { force: true });
 
   return {
     compiled: true,
-    lines: lines.length,
+    lines: tsvLines.length,
     corpusPath,
     bpackPath: paths.bpackPath,
+    supersededCount: resolved.supersededCount,
+    activeSlotsCount: resolved.activeSlotsCount,
     stdout: String(stdout || '').trim(),
   };
+}
+
+/**
+ * 読み取り専用フェデレーション検索。
+ * - project !== 'default': 整理済みストア内の該当プロジェクト検索 → 未一致時は manualSearchBin フォールバック
+ * - project === 'default': searchLayered 主系 → 未一致時のみ historyDbPath を読み取り専用検索
+ */
+export function searchFederated(storeDir, query, options = {}) {
+  const {
+    project = 'default',
+    level = 'L1',
+    budget = 500,
+    includeHistory = false,
+    babeleaBin = DEFAULT_BABELEA_BIN,
+    historyDbPath = null,
+    manualSearchBin = null,
+    session = null,
+  } = options;
+
+  const normalizedLevel = ['L0', 'L1', 'L2'].includes(level) ? level : 'L1';
+  const normalizedProject = typeof project === 'string' && project.trim() ? project.trim() : 'default';
+  const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+  const withHistory = normalizedLevel === 'L2' || includeHistory === true;
+
+  if (!normalizedQuery) {
+    return {
+      level: normalizedLevel,
+      project: normalizedProject,
+      query: normalizedQuery,
+      budget,
+      hit: false,
+      passthrough: true,
+      estimatedTokens: 0,
+      pack: '',
+      items: [],
+    };
+  }
+
+  const paths = getStorePaths(storeDir);
+  const meta = loadEpisodesMeta(paths.episodesMetaPath);
+
+  if (normalizedProject !== 'default') {
+    const projectEpisodes = meta.episodes.filter((ep) => ep.projectId === normalizedProject);
+    const fb = fallbackSearchMetaEpisodes(projectEpisodes, normalizedQuery, budget);
+    if (fb.matchedEpisodes.length > 0) {
+      const matchedEpisodes = fb.matchedEpisodes;
+      const snippetsByEp = fb.snippetsByEp;
+      const packText = fb.packText;
+      const items = matchedEpisodes.map((ep) => {
+        const matched = snippetsByEp.get(ep.id) || [];
+        const base = {
+          id: ep.id,
+          date: ep.date,
+          title: ep.title,
+          snippet: matched[0] || ep.title,
+          source: {
+            threadId: ep.threadId,
+            messageId: ep.messageId,
+            projectId: ep.projectId || null,
+          },
+        };
+        if (normalizedLevel === 'L0') {
+          base.matched = matched.slice(0, 2).map((s) => clipSnippet(s, 140));
+          base.tags = ep.tags || [];
+        } else {
+          base.aliases = ep.aliases || [];
+          base.anchors = (ep.selectedSentences || [])
+            .filter((s) => isActiveSentence(s))
+            .slice(0, 5)
+            .map((s) => ({
+              id: s.id,
+              kind: s.kind,
+              status: s.status,
+              text: s.text,
+            }));
+        }
+        if (normalizedLevel === 'L2') {
+          base.fullContext = ep.fullContext;
+          base.signals = ep.signals || {};
+          base.rawChars = ep.rawChars;
+        }
+        if (withHistory) {
+          base.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+        }
+        return base;
+      });
+      const res = {
+        level: normalizedLevel,
+        project: normalizedProject,
+        query: normalizedQuery,
+        budget,
+        hit: true,
+        passthrough: false,
+        searchEngine: 'babelea-project',
+        estimatedTokens: estimateTokens(packText),
+        items,
+      };
+      if (normalizedLevel !== 'L0') res.pack = packText;
+      return res;
+    }
+
+    const candidateBin = manualSearchBin !== null
+      ? manualSearchBin
+      : (existsSync(DEFAULT_MANUAL_SEARCH_BIN) ? DEFAULT_MANUAL_SEARCH_BIN : null);
+    if (candidateBin && existsSync(candidateBin)) {
+      try {
+        const raw = execFileSync(
+          candidateBin,
+          ['--project', normalizedProject, '--budget', String(budget), normalizedQuery],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        const out = String(raw || '').trim();
+        if (out && !out.startsWith('未一致:')) {
+          const res = {
+            level: normalizedLevel,
+            project: normalizedProject,
+            query: normalizedQuery,
+            budget,
+            hit: true,
+            passthrough: false,
+            searchEngine: 'manual-search-fallback',
+            estimatedTokens: estimateTokens(out),
+            items: [
+              {
+                id: `manual:${normalizedProject}`,
+                date: '',
+                title: `manual:${normalizedProject}`,
+                snippet: clipSnippet(out, 140),
+                source: { projectId: normalizedProject },
+              },
+            ],
+          };
+          if (normalizedLevel !== 'L0') res.pack = out;
+          return res;
+        }
+      } catch {
+        // manual search fallback error -> passthrough
+      }
+    }
+
+    return {
+      level: normalizedLevel,
+      project: normalizedProject,
+      query: normalizedQuery,
+      budget,
+      hit: false,
+      passthrough: true,
+      estimatedTokens: 0,
+      pack: '',
+      items: [],
+    };
+  }
+
+  // project === 'default': 主系 searchLayered
+  const primary = searchLayered(storeDir, normalizedQuery, {
+    level: normalizedLevel,
+    budget,
+    babeleaBin,
+    session,
+    includeHistory: withHistory,
+  });
+  if (primary.hit) {
+    return { ...primary, project: normalizedProject };
+  }
+
+  // 未一致時のみ historyDbPath（SQLite FTS5）を読み取り専用フォールバック
+  if (historyDbPath && typeof historyDbPath === 'string' && existsSync(historyDbPath)) {
+    try {
+      const dir = dirname(historyDbPath);
+      const isStdLayout = basename(dir) === 'history' && basename(historyDbPath) === 't3-history.sqlite';
+      if (isStdLayout) {
+        const root = dirname(dir);
+        const hist = searchHistory({ root, query: normalizedQuery, maxMatches: 5 });
+        if (hist.available && hist.matches.length > 0) {
+          const packParts = [];
+          let usedTokens = 0;
+          const items = [];
+          for (const m of hist.matches) {
+            const snippet = clipSnippet(m.text, 180);
+            const line = `[${String(m.created_at || '').slice(0, 10)}][raw:${m.thread_id}] ${snippet}`;
+            const tok = estimateTokens(line);
+            if (packParts.length > 0 && usedTokens + tok > budget) break;
+            packParts.push(line);
+            usedTokens += tok;
+            const item = {
+              id: `raw:${m.thread_id}#${m.message_id}`,
+              date: String(m.created_at || '').slice(0, 10),
+              title: m.project_title || m.project_id || 'T3履歴',
+              snippet,
+              source: {
+                threadId: m.thread_id,
+                messageId: m.message_id,
+                projectId: m.project_id,
+              },
+            };
+            if (normalizedLevel === 'L0') {
+              item.matched = [snippet];
+              item.tags = ['raw-history'];
+            } else {
+              item.anchors = [{ id: m.message_id, kind: 'raw', status: 'unverified', text: snippet }];
+            }
+            if (normalizedLevel === 'L2') {
+              item.fullContext = m.text;
+            }
+            items.push(item);
+          }
+          const packText = packParts.join('\n');
+          const res = {
+            level: normalizedLevel,
+            project: normalizedProject,
+            query: normalizedQuery,
+            budget,
+            hit: true,
+            passthrough: false,
+            searchEngine: 'raw-history-fallback',
+            estimatedTokens: estimateTokens(packText),
+            items,
+          };
+          if (normalizedLevel !== 'L0') res.pack = packText;
+          return res;
+        }
+      }
+    } catch {
+      // raw history fallback failure -> return primary miss
+    }
+  }
+
+  return { ...primary, project: normalizedProject };
 }
 
 /**

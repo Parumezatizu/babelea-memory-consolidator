@@ -1,0 +1,9 @@
+[Unit]
+Description=Babelea Memory Consolidator (Incremental Sync)
+After=babelea-t3-history-index.service
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/ABS/PATH/TO/babelea-memory-consolidator/bin/run-node24.sh /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs sync --max-threads 50

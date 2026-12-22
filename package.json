@@ -12,7 +12,7 @@
     "babelea-memory-mcp": "./src/mcp-server.mjs"
   },
   "scripts": {
-    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node --test tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs",
+    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node tests/long-thread.test.mjs && node --test tests/store-lock.test.mjs tests/lexical-and-supersede.test.mjs tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs",
     "bench:deterministic": "node src/cli.mjs bench-24 --mode deterministic",
     "bench:llm": "node src/cli.mjs bench-24 --mode llm"
   },
