@@ -12,24 +12,26 @@
 ## 2段階アーキテクチャ（都度同期 ＋ 空き時間補強）
 
 ```text
-会話ログ（Claude Code / Codex CLI / T3 SQLite / 汎用JSONL / Markdown）
+会話ログ（Claude Code / Codex CLI / Gemini CLI / Cursor / T3 SQLite / JSONL / Markdown）
         │
         ▼
-【1. 都度同期: sync】（AIなし・0.1秒級・毎回実行OK）
-  ・秘密情報マスク / 偽指示(Prompt Injection)隔離
-  ・反復ノイズ・雑談を約85%カット / 話題セグメント化
-  ・本家 Babelea (.bpack) へ即時定着（増分スキップは1ms）
+【1. 都度同期: sync】（AIなし・排他ロック付き・増分 2ms / 毎回実行OK）
+  ・秘密情報マスク / 偽指示(Prompt Injection)隔離 / 長大コードブロック圧縮
+  ・450トークン目標のターン境界エピソード分割（5万文字超の長文でも取りこぼしゼロ）
+  ・クロススレッド矛盾解消スロット台帳（prod/dev 環境分離、旧決定を L0/L1 から自動退避）
+  ・150語超の日英技術シソーラス＋識別子分解 → 本家 Babelea `.bfacts` 6列TSV → `.bpack` 即時コンパイル
         │
         ▼ （任意：PCが空いているときだけ裏で実行）
-【2. 空き時間補強: enrich & auto-tune】（CPU軽量LLM / 自己最適化）
-  ・Qwen2.5-1.5B (GBNF制約) で言い換え検索語と詳細タグを後付け
-  ・過去エピソードから自動でQAテスト生成 → `babelea tune` で検索精度を自己改善
+【2. 空き時間補強: enrich & auto-tune】（オンデマンド CPU 軽量LLM / 自己最適化）
+  ・未補強エピソードがあるときだけ Qwen2.5-1.5B (GBNF制約) を一時起動し完了後即終了（常駐RAM 0）
+  ・言い換えQAを含む自動テスト生成 → `babelea tune` で検索プロファイルを自己最適化
         │
         ▼
-【3. 3階層記憶検索: search / MCP】（ミリ秒・厳密トークン予算）
-  ・L0: 見出し・タグ・出典IDのみ（超省トークン）
-  ・L1: Babelea トークン予算内パック＋原文アンカー
-  ・L2: 元エピソードの全文コンテキスト
+【3. 3階層フェデレーション検索: search / MCP】（L0/L1/L2・厳密トークン予算）
+  ・L0: ヒット原文1行（snippet）・タグ・出典IDのみ（超省トークン）
+  ・L1: Babelea トークン予算内パック＋上位原文アンカー（`--profile` 対応）
+  ・L2: 元エピソード全文コンテキスト＋変更履歴（`supersededHistory`）
+  ・`project` 指定検索＆未同期直近ログ向け読み取り専用フォールバック対応
 ```
 
 ---

@@ -21,16 +21,15 @@
 ## 2. これまでの経緯と前スレッドからの引継ぎ
 
 ### 参照スレッド・既存資産
-- **前スレッド**: [貼り付けテキストを初心者向けに要約](t3-thread://v2/a3de5006-a189-4237-ab05-548bd1762e41/bc7cf02b-36fb-48ad-b43f-235b87e35d7d)
-- **前試作ワークスペース**: `/home/parumezatizu/.t3/scratch/2026-12-21-pasted-text-txt-t3-context-87e35d7d/`
-  - `memory.mjs` / `context.mjs` / `mcp.mjs` / `evaluate.mjs` / `t3-history.mjs` 等
+- **前スレッド**: 初期試作・24件ベンチマーク検証スレッド
+- **前試作ワークスペース**: ローカル試作環境（`memory.mjs` / `context.mjs` / `mcp.mjs` / `evaluate.mjs` / `t3-history.mjs` 等）
 - **本ワークスペースへコピー済みの回帰ベンチマーク資産**:
   - `bench/cases.json`（合成会話24件、約25,000文字、うち長文6件）
   - `bench/comparison.json`（全4モデル×24件＝96回答の匿名採点結果・判定理由）
 - **本家 Babelea リポジトリ（参照用）**:
-  - `/home/parumezatizu/.t3/scratch/2026-12-16-https-github-com-babelea-babelea-f9a9b682/repo/`
+  - ローカル clone 済み本家 Babelea リポジトリ
 - **現行の端末配備構成（本番・変更禁止）**:
-  - `/home/parumezatizu/.local/share/babelea/`（設計文書は `/home/parumezatizu/.t3/scratch/2026-12-16-https-github-com-deshihito-babelea-9301a935/work/README.md`）
+  - `~/.local/share/babelea/`
 
 ### 前スレッドの実機検証結果（ベースライン）
 
@@ -59,7 +58,7 @@ Ryzen 5 3600・CPU 2スレッド・GPU不使用（`llama-server` `-ngl 0 -t 2 -t
 ## 3. 今回の練り直しで判明した「2つの構造的発見」
 
 ### 発見①：本家 Babelea は現在ほぼ未活用だった
-現行配備先（`/home/parumezatizu/.local/share/babelea/`）の実測（2026-12-22時点）：
+現行配備先（`~/.local/share/babelea/`）の実測（2026-12-22時点）：
 - **本家 Babelea 本体（`stores/default/memory.bpack`）**: **8.7 KB**（12月16日の初期導入時のまま増えていない）
 - **補助の T3 会話履歴（`history/t3-history.sqlite`）**: **16 MB**（5分おきに自動更新されている）
 

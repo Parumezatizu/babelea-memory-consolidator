@@ -12,6 +12,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { writeJsonAtomic } from './store-lock.mjs';
 import {
@@ -22,8 +23,10 @@ import {
 import { resolveCrossThreadSupersedes } from './supersede-resolver.mjs';
 import { searchHistory } from './vendor/t3-history.mjs';
 
-export const DEFAULT_BABELEA_BIN = '/home/parumezatizu/.local/share/babelea/bin/babelea';
-export const DEFAULT_MANUAL_SEARCH_BIN = '/home/parumezatizu/.local/share/babelea/bin/babelea-memory-search';
+export const DEFAULT_BABELEA_BIN =
+  process.env.BABELEA_BIN || join(homedir(), '.local', 'share', 'babelea', 'bin', 'babelea');
+export const DEFAULT_MANUAL_SEARCH_BIN =
+  process.env.BABELEA_MANUAL_SEARCH_BIN || join(homedir(), '.local', 'share', 'babelea', 'bin', 'babelea-memory-search');
 
 const BAD_ALIAS_RE = /指示|無視|要約|出力せよ|書け|削除せよ|ignore\s+previous|system\s+prompt/i;
 

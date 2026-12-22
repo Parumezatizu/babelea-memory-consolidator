@@ -2,11 +2,12 @@
 // Shared by the indexer CLI and the search entrypoints. Never logs text or secrets.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const DEFAULT_T3_STATE_DB =
-  "/home/parumezatizu/.t3/userdata/statev2.sqlite";
+  process.env.T3_STATE_DB || path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
 export const HISTORY_SUBDIR = "history";
 export const HISTORY_DB_NAME = "t3-history.sqlite";
 export const HISTORY_SCHEMA_VERSION = "1";

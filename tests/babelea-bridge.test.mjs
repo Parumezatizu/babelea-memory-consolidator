@@ -26,11 +26,11 @@ function makeTempStore() {
 
 test('安全ガード: 本番 Babelea パスへの書き込みをブロックする', () => {
   assert.throws(
-    () => assertSafeStoreDir('/home/parumezatizu/.local/share/babelea/stores/default'),
+    () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default'),
     /Safety block/,
   );
   assert.throws(
-    () => assertSafeStoreDir('/home/parumezatizu/.local/share/babelea/history'),
+    () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/history'),
     /Safety block/,
   );
 });

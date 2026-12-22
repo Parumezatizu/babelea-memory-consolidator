@@ -13,7 +13,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runBabeleaTune } from './babelea-bridge.mjs';
+import { runBabeleaTune, DEFAULT_BABELEA_BIN } from './babelea-bridge.mjs';
 
 const NEGATIVE_QUERIES = [
   '量子冷凍マグロ輸送プロトコルの暗号鍵長は？',
@@ -138,7 +138,7 @@ export function generateQaCasesFromStore(storeDir, { maxPositive = 24, maxNegati
  * 自動QA生成 → JSONL保存 → 本家 `babelea tune` 実行までを一気通貫で行う。
  */
 export function runSelfOptimization(storeDir, {
-  babeleaBin = '/home/parumezatizu/.local/share/babelea/bin/babelea',
+  babeleaBin = DEFAULT_BABELEA_BIN,
   budget = 256,
   maxPositive = 24,
   maxNegative = 4,

@@ -24,7 +24,7 @@ import { loadThreads } from './adapters/index.mjs';
 import { extractDeterministic } from './preprocess.mjs';
 import { extractLexicalAliasPairs } from './lexical-expander.mjs';
 import { selectWithLocalLlm, enrichEpisodeWithLocalLlm, withOnDemandLlamaServer } from './llm-selector.mjs';
-import { initIsolatedStore, ingestEpisodes, compileStoreToBpack } from './babelea-bridge.mjs';
+import { initIsolatedStore, ingestEpisodes, compileStoreToBpack, DEFAULT_BABELEA_BIN } from './babelea-bridge.mjs';
 import { withStoreLock, writeJsonAtomic } from './store-lock.mjs';
 
 function cpuSample() {
@@ -111,7 +111,7 @@ export async function runSleepConsolidation({
   llmOptions = {},
   maxLlmCallsPerRun = 12,
   ignoreBusy = false,
-  babeleaBin = '/home/parumezatizu/.local/share/babelea/bin/babelea',
+  babeleaBin = DEFAULT_BABELEA_BIN,
   syncMemRepo = false,
 } = {}) {
   const sourcePath = inputPath || historySqlitePath;
@@ -275,7 +275,7 @@ export async function runIdleEnrichment({
   maxEpisodesPerRun = 10,
   llmOptions = {},
   ignoreBusy = false,
-  babeleaBin = '/home/parumezatizu/.local/share/babelea/bin/babelea',
+  babeleaBin = DEFAULT_BABELEA_BIN,
 } = {}) {
   const resolvedStore = resolve(storeDir);
   if (resolvedStore.includes('/.local/share/babelea/stores')) {
