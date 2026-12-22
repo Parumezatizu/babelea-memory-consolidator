@@ -7,6 +7,14 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "integrations/",
+    "README.md",
+    "README.ja.md",
+    "LICENSE"
+  ],
   "bin": {
     "babelea-consolidate": "./src/cli.mjs",
     "babelea-memory-mcp": "./src/mcp-server.mjs"

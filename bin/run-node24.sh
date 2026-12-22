@@ -23,12 +23,12 @@ resolve_node() {
     fi
   fi
 
-  # 3. System node (major >= 22)
+  # 3. System node (major >= 24)
   local sys_node
   if sys_node="$(command -v node 2>/dev/null)"; then
     local major
     major="$("${sys_node}" -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)"
-    if [[ "${major}" -ge 22 ]]; then
+    if [[ "${major}" -ge 24 ]]; then
       printf '%s\n' "${sys_node}"
       return 0
     fi
@@ -38,7 +38,7 @@ resolve_node() {
 }
 
 NODE_BIN="$(resolve_node)" || {
-  echo "run-node24.sh: Node.js >= 22 (preferring v24) not found. Set BABELEA_NODE_BIN." >&2
+  echo "run-node24.sh: Node.js >= 24 not found. Set BABELEA_NODE_BIN." >&2
   exit 1
 }
 

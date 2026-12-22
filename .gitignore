@@ -8,3 +8,4 @@
 *.gguf
 *.tar.gz
 node_modules/
+bench/results-v2-*.json

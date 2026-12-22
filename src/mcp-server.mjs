@@ -14,7 +14,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
-import { searchFederated } from './babelea-bridge.mjs';
+import { searchFederatedAsync } from './babelea-bridge.mjs';
 
 const [storeDir] = process.argv.slice(2);
 if (!storeDir) {
@@ -58,7 +58,7 @@ function sendError(id, code, message) {
   writeMessage({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-function handleToolCall(params) {
+async function handleToolCall(params) {
   if (params.name !== TOOL_DEFINITION.name) {
     return { protocolError: { code: -32602, message: 'unknown tool' } };
   }
@@ -77,7 +77,7 @@ function handleToolCall(params) {
     : (existsSync(defaultHistoryDb) ? defaultHistoryDb : null);
 
   try {
-    const data = searchFederated(storeDir, args.query.trim(), {
+    const data = await searchFederatedAsync(storeDir, args.query.trim(), {
       level,
       budget,
       project,
@@ -141,7 +141,7 @@ async function handleMessage(msg) {
   }
   if (msg.method === 'tools/call') {
     if (isNotification) return;
-    const outcome = handleToolCall(params);
+    const outcome = await handleToolCall(params);
     if (outcome.protocolError) {
       sendError(id, outcome.protocolError.code, outcome.protocolError.message);
     } else {

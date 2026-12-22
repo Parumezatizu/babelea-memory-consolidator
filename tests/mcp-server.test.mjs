@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { compileStoreToBpack, initIsolatedStore, ingestEpisodes } from '../src/babelea-bridge.mjs';
+import { DEFAULT_BABELEA_BIN, initIsolatedStore, ingestEpisodes } from '../src/babelea-bridge.mjs';
+
+const SKIP_BINARY_IN_CI = Boolean(process.env.CI) && !existsSync(DEFAULT_BABELEA_BIN);
 
 function sendRpc(child, msg) {
   return new Promise((resolve, reject) => {
@@ -29,7 +31,7 @@ function sendRpc(child, msg) {
   });
 }
 
-test('MCP Server: initialize, tools/list, and L0/L1/L2 memory_sleep_search', async () => {
+test('MCP Server: initialize, tools/list, and L0/L1/L2 memory_sleep_search', { skip: SKIP_BINARY_IN_CI }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'babelea-mcp-test-'));
   let child;
   try {

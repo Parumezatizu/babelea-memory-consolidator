@@ -1,6 +1,6 @@
 [Unit]
 Description=Babelea Memory Consolidator (Incremental Sync)
-After=babelea-t3-history-index.service
+After=default.target
 
 [Service]
 Type=oneshot

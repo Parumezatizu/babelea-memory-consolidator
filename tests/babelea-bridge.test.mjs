@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import {
+  DEFAULT_BABELEA_BIN,
   assertSafeStoreDir,
   compileStoreToBpack,
   estimateTokens,
@@ -16,26 +17,69 @@ import {
   runBabeleaDecay,
   runBabeleaTune,
   searchFederated,
+  searchFederatedAsync,
   searchLayered,
+  searchLayeredAsync,
 } from '../src/babelea-bridge.mjs';
+
+const HAS_BABELEA_BIN = existsSync(DEFAULT_BABELEA_BIN);
+const SKIP_BINARY_IN_CI = Boolean(process.env.CI) && !HAS_BABELEA_BIN;
 import { INDEX_SCHEMA_SQL, tokenizeForIndex, normalizeText } from '../src/vendor/t3-history.mjs';
 
 function makeTempStore() {
   return mkdtempSync(join(tmpdir(), 'babelea-bridge-test-'));
 }
 
-test('安全ガード: 本番 Babelea パスへの書き込みをブロックする', () => {
-  assert.throws(
-    () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default'),
-    /Safety block/,
-  );
-  assert.throws(
-    () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/history'),
-    /Safety block/,
-  );
+test('安全ガード: 保護パスのデフォルトブロックと環境変数・オプションによる設定変更', () => {
+  const prevProtected = process.env.BABELEA_PROTECTED_PATHS;
+  const prevAllow = process.env.BABELEA_ALLOW_PROTECTED_PATHS;
+  try {
+    delete process.env.BABELEA_PROTECTED_PATHS;
+    delete process.env.BABELEA_ALLOW_PROTECTED_PATHS;
+
+    assert.throws(
+      () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default'),
+      /Safety block/,
+    );
+    assert.throws(
+      () => assertSafeStoreDir('/tmp/example-user/.local/share/babelea/history'),
+      /Safety block/,
+    );
+
+    // オプションによる明示保護リスト上書き
+    assert.equal(
+      assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default', { protectedPaths: ['/custom/prod'] }),
+      '/tmp/example-user/.local/share/babelea/stores/default',
+    );
+    assert.throws(
+      () => assertSafeStoreDir('/tmp/custom/prod/store', { protectedPaths: ['/custom/prod'] }),
+      /Safety block/,
+    );
+
+    // 環境変数によるオプトアウト
+    process.env.BABELEA_ALLOW_PROTECTED_PATHS = '1';
+    assert.equal(
+      assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default'),
+      '/tmp/example-user/.local/share/babelea/stores/default',
+    );
+    delete process.env.BABELEA_ALLOW_PROTECTED_PATHS;
+
+    // 環境変数による保護リスト指定
+    process.env.BABELEA_PROTECTED_PATHS = '/protected/a,/protected/b';
+    assert.throws(() => assertSafeStoreDir('/tmp/protected/b/mem'), /Safety block/);
+    assert.equal(
+      assertSafeStoreDir('/tmp/example-user/.local/share/babelea/stores/default'),
+      '/tmp/example-user/.local/share/babelea/stores/default',
+    );
+  } finally {
+    if (prevProtected === undefined) delete process.env.BABELEA_PROTECTED_PATHS;
+    else process.env.BABELEA_PROTECTED_PATHS = prevProtected;
+    if (prevAllow === undefined) delete process.env.BABELEA_ALLOW_PROTECTED_PATHS;
+    else process.env.BABELEA_ALLOW_PROTECTED_PATHS = prevAllow;
+  }
 });
 
-test('E2E: 隔離ストア初期化・投入・言い換え検索・予算制御・パススルー・L0/L1/L2・インジェクション防御', (t) => {
+test('E2E: 隔離ストア初期化・投入・言い換え検索・予算制御・パススルー・L0/L1/L2・インジェクション防御', { skip: SKIP_BINARY_IN_CI }, async (t) => {
   const storeDir = makeTempStore();
   t.after(() => {
     rmSync(storeDir, { recursive: true, force: true });
@@ -209,7 +253,7 @@ test('E2E: 隔離ストア初期化・投入・言い換え検索・予算制御
   assert.match(decayRes.stdout, /mem-decay complete/);
 });
 
-test('.bfacts コンパイル: LLMなしシソーラス検索（「メモリ不足」→ OOM）', (t) => {
+test('.bfacts コンパイル: LLMなしシソーラス検索（「メモリ不足」→ OOM）', { skip: SKIP_BINARY_IN_CI }, async (t) => {
   const storeDir = makeTempStore();
   t.after(() => {
     rmSync(storeDir, { recursive: true, force: true });
@@ -245,9 +289,14 @@ test('.bfacts コンパイル: LLMなしシソーラス検索（「メモリ不�
   assert.equal(res.hit, true);
   assert.match(res.pack, /OOM|4096/);
   assert.equal(res.items[0].id, 'ep-oom-bfacts');
+
+  const asyncRes = await searchLayeredAsync(storeDir, 'メモリ不足', { budget: 256, level: 'L1' });
+  assert.equal(asyncRes.hit, true);
+  assert.match(asyncRes.pack, /OOM|4096/);
+  assert.equal(asyncRes.items[0].id, 'ep-oom-bfacts');
 });
 
-test('クロススレッド矛盾解消: L1は最新60秒のみ、L2(includeHistory)は30秒を履歴保持、環境別ポートは両方維持', (t) => {
+test('クロススレッド矛盾解消: L1は最新60秒のみ、L2(includeHistory)は30秒を履歴保持、環境別ポートは両方維持', { skip: SKIP_BINARY_IN_CI }, (t) => {
   const storeDir = makeTempStore();
   t.after(() => {
     rmSync(storeDir, { recursive: true, force: true });
@@ -327,7 +376,7 @@ test('クロススレッド矛盾解消: L1は最新60秒のみ、L2(includeHist
   assert.match(portDev.pack, /3000/);
 });
 
-test('searchFederated: project指定検索と historyDbPath フォールバック', (t) => {
+test('searchFederated: project指定検索と historyDbPath フォールバック', { skip: SKIP_BINARY_IN_CI }, async (t) => {
   const storeDir = makeTempStore();
   t.after(() => {
     rmSync(storeDir, { recursive: true, force: true });
@@ -391,4 +440,14 @@ test('searchFederated: project指定検索と historyDbPath フォールバッ�
   assert.equal(fbRes.hit, true);
   assert.equal(fbRes.searchEngine, 'raw-history-fallback');
   assert.match(fbRes.pack, /beta-key-77/);
+
+  const fbAsyncRes = await searchFederatedAsync(storeDir, 'クレタ島 デプロイ', {
+    project: 'default',
+    level: 'L1',
+    budget: 256,
+    historyDbPath: histDbPath,
+  });
+  assert.equal(fbAsyncRes.hit, true);
+  assert.equal(fbAsyncRes.searchEngine, 'raw-history-fallback');
+  assert.match(fbAsyncRes.pack, /beta-key-77/);
 });

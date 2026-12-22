@@ -1,21 +1,19 @@
 // Auxiliary SQLite FTS index support for T3 conversation history.
-// Shared by the indexer CLI and the search entrypoints. Never logs text or secrets.
+// Shared by preprocessing (secret redaction) and read-only history fallback search.
+// Never logs text or secrets.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const DEFAULT_T3_STATE_DB =
-  process.env.T3_STATE_DB || path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
-export const HISTORY_SUBDIR = "history";
-export const HISTORY_DB_NAME = "t3-history.sqlite";
-export const HISTORY_SCHEMA_VERSION = "1";
+const HISTORY_SUBDIR = "history";
+const HISTORY_DB_NAME = "t3-history.sqlite";
+const HISTORY_SCHEMA_VERSION = "1";
 
-export function historyPaths(root) {
+function historyPaths(root) {
   const dir = path.join(root, HISTORY_SUBDIR);
   const db = path.join(dir, HISTORY_DB_NAME);
-  return { dir, db, prev: `${db}.prev`, lock: path.join(dir, "index.lock") };
+  return { dir, db };
 }
 
 // ---------- normalization and tokenization ----------
@@ -87,7 +85,7 @@ export function tokenizeForIndex(text) {
   return tokenList(normalizeText(text));
 }
 
-export function tokenizeQuery(query, maxTokens = 96) {
+function tokenizeQuery(query, maxTokens = 96) {
   const normalized = normalizeText(query);
   const seen = new Set();
   const tokens = [];
@@ -306,11 +304,6 @@ function makeHistoryError(code, message) {
   return err;
 }
 
-export function historyDbExists(root) {
-  const { db } = historyPaths(root);
-  return isRegularFile(db);
-}
-
 function queryCandidates(db, tokens, limit) {
   if (tokens.length === 0) return [];
   const expr = tokens.map(escapeFtsToken).join(" OR ");
@@ -397,7 +390,6 @@ export function searchHistory({
     });
     const presentTokens = tokenInfo.filter((t) => t.df > 0);
     const totalWeight = tokenInfo.reduce((sum, t) => sum + t.idf, 0) || 1;
-    const tokenWeights = new Map(tokenInfo.map((t) => [t.token, t]));
 
     let rows = [];
     if (presentTokens.length > 0) {
@@ -411,7 +403,6 @@ export function searchHistory({
     if (rows.length === 0 && collapsed) {
       rows = querySubstring(db, collapsed, limit);
       if (rows.length === 0 && collapsed.length > 1 && presentTokens.length > 0) {
-        // Tokenized forms sometimes differ around punctuation; try plain substring.
         const compact = collapsed.replace(/[?？。！!、,，.「」『』"'()（）]/g, " ").replace(/\s+/g, " ").trim();
         if (compact && compact !== collapsed) {
           rows = querySubstring(db, compact, limit);
@@ -518,147 +509,4 @@ export function searchHistory({
       }
     }
   }
-}
-
-// ---------- formatting helpers ----------
-
-export function estimateTokens(text) {
-  let cjk = 0;
-  let ascii = 0;
-  let other = 0;
-  for (const ch of String(text)) {
-    const cp = ch.codePointAt(0);
-    if (cp <= 0x7f) ascii += 1;
-    else if (
-      (cp >= 0x3040 && cp <= 0x30ff) ||
-      (cp >= 0x3400 && cp <= 0x4dbf) ||
-      (cp >= 0x4e00 && cp <= 0x9fff) ||
-      (cp >= 0xff00 && cp <= 0xffef)
-    ) {
-      cjk += 1;
-    } else {
-      other += 1;
-    }
-  }
-  return Math.ceil(cjk * 1.0 + other * 0.7 + ascii / 3.2);
-}
-
-export function formatJst(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 32);
-  const jst = new Date(d.getTime() + 9 * 60 * 60 * 1000);
-  const pad = (n) => String(n).padStart(2, "0");
-  return (
-    `${jst.getUTCFullYear()}-${pad(jst.getUTCMonth() + 1)}-${pad(jst.getUTCDate())} ` +
-    `${pad(jst.getUTCHours())}:${pad(jst.getUTCMinutes())}:${pad(jst.getUTCSeconds())} JST`
-  );
-}
-
-export function sanitizeInline(text, maxChars = 120) {
-  const s = String(text || "")
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (s.length <= maxChars) return s;
-  return `${s.slice(0, Math.max(1, maxChars - 1))}…`;
-}
-
-export function makeExcerpt(match, maxChars) {
-  const text = String(match.text || "");
-  if (text.length <= maxChars) return sanitizeInline(text, maxChars);
-  const lower = text.toLowerCase();
-  let pos = -1;
-  const candidates = [];
-  if (match.bestToken) candidates.push(match.bestToken);
-  for (const t of tokenizeQuery(match.norm_text || "").tokens) {
-    if (candidates.length > 24) break;
-    candidates.push(t);
-  }
-  for (const tok of candidates) {
-    if (!tok) continue;
-    const idx = lower.indexOf(tok);
-    if (idx >= 0 && (pos < 0 || idx < pos)) {
-      pos = idx;
-      break;
-    }
-  }
-  let start = 0;
-  if (pos >= 0) {
-    start = Math.max(0, pos - Math.floor(maxChars / 3));
-  }
-  let end = Math.min(text.length, start + maxChars);
-  start = Math.max(0, end - maxChars);
-  // Avoid splitting surrogate pairs.
-  if (start > 0 && /[\udc00-\udfff]/.test(text[start])) start -= 1;
-  if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end += 1;
-  let excerpt = text.slice(start, end).replace(/[\u0000-\u001f\u007f]+/g, " ");
-  excerpt = excerpt.replace(/[ \t]+/g, " ").trim();
-  if (start > 0) excerpt = `…${excerpt}`;
-  if (end < text.length) excerpt = `${excerpt}…`;
-  return excerpt;
-}
-
-export function citationFor(match) {
-  return (
-    `日時: ${formatJst(match.created_at)} / ` +
-    `プロジェクト: ${sanitizeInline(match.project_title, 80)} / ` +
-    `thread_id: ${sanitizeInline(match.thread_id, 128)} / ` +
-    `message_id: ${sanitizeInline(match.message_id, 128)}`
-  );
-}
-
-export function formatHistoryMatches(matches, budget, { header } = {}) {
-  if (!matches || matches.length === 0) return { text: "", used: 0, results: 0 };
-  const budgetTokens = Math.max(8, budget);
-  const headerText = header === undefined ? "[T3会話履歴]" : header;
-  let remaining = headerText ? budgetTokens - estimateTokens(headerText) : budgetTokens;
-  const blocks = [];
-  let used = 0;
-  const maxResults = matches.length;
-  for (let i = 0; i < maxResults; i += 1) {
-    const m = matches[i];
-    const citation = `[${i + 1}] ${citationFor(m)}`;
-    const citationTokens = estimateTokens(citation);
-    // Need room for citation plus at least a short excerpt; reserve some for separation.
-    const minimumExcerptTokens = i === 0 ? 12 : 18;
-    if (remaining < citationTokens + minimumExcerptTokens) {
-      if (blocks.length > 0) break;
-      // Even at very small budgets, return citation + minimal excerpt if it fits at all.
-      if (remaining < citationTokens + 4) {
-        if (blocks.length === 0 && remaining > 0) {
-          const tinyExcerpt = makeExcerpt(m, 24);
-          const block = `${citation}\n${tinyExcerpt}`;
-          blocks.push(block);
-          used += estimateTokens(block);
-        }
-        break;
-      }
-    }
-    const allocated = remaining - citationTokens;
-    // Convert token allocation into approximate character length.
-    const maxChars = Math.max(24, Math.min(320, Math.floor(allocated * 1.05)));
-    let excerpt = makeExcerpt(m, maxChars);
-    let block = `${citation}\n${excerpt}`;
-    let blockTokens = estimateTokens(block);
-    while (blockTokens > remaining && excerpt.length > 16) {
-      excerpt = makeExcerpt(m, Math.max(16, excerpt.length - 16));
-      block = `${citation}\n${excerpt}`;
-      blockTokens = estimateTokens(block);
-    }
-    if (blockTokens > remaining) {
-      if (blocks.length > 0) break;
-      // Last resort: truncate excerpt further.
-      excerpt = makeExcerpt(m, 12);
-      block = `${citation}\n${excerpt}`;
-      blockTokens = estimateTokens(block);
-    }
-    blocks.push(block);
-    used += blockTokens + (blocks.length > 1 ? 1 : 0);
-    remaining -= blockTokens + (blocks.length > 1 ? 1 : 0);
-    if (remaining < 24) break;
-  }
-  if (blocks.length === 0) return { text: "", used: 0, results: 0 };
-  const body = blocks.join("\n\n");
-  const text = headerText ? `${headerText}\n${body}` : body;
-  return { text, used: estimateTokens(text), results: blocks.length };
 }
