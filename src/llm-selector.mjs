@@ -145,8 +145,21 @@ export function validateAndAnchorSelection(rawJson, preprocessed) {
     if (!orig) continue; // 存在しないID（捏造）は破棄
     if (orig.suspectedInjection) continue; // 偽指示文は物理的に採用不可
 
-    const kind = ALLOWED_KINDS.has(item.kind) ? item.kind : (orig.kindHint || 'fact');
-    const status = ALLOWED_STATUSES.has(item.status) ? item.status : (orig.statusHint || 'confirmed');
+    let kind = ALLOWED_KINDS.has(item.kind) ? item.kind : (orig.kindHint || 'fact');
+    let status = ALLOWED_STATUSES.has(item.status) ? item.status : (orig.statusHint || 'confirmed');
+
+    // Sanity guard: 軽量LLMが撤回表現のない確定事実・障害報告へ status:'retracted' や
+    // kind:'rejected' を誤付与した場合は、Phase 1 の決定論的ヒントへ戻す。
+    const origStatus = orig.statusHint || orig.status || 'confirmed';
+    const origKind = orig.kindHint || orig.kind || 'fact';
+    if (
+      (status === 'retracted' || kind === 'rejected') &&
+      origStatus !== 'retracted' &&
+      orig.lifecycle !== 'superseded'
+    ) {
+      if (status === 'retracted') status = origStatus;
+      if (kind === 'rejected') kind = origKind;
+    }
     seen.add(id);
     anchored.push({
       id: orig.id,
@@ -184,6 +197,109 @@ export function validateAndAnchorSelection(rawJson, preprocessed) {
  * ローカル llama-server（OpenAI互換 /v1/chat/completions）に
  * response_format: json_schema（GBNF強制）で問い合わせる。
  */
+function formatPromptLine(s) {
+  const prefix = s.speaker ? `${s.speaker}: ` : '';
+  return `[${s.id}] ${prefix}${s.text}`;
+}
+
+/**
+ * 長文スレッドでも maxChars を超えないよう、episode 単位（必要なら行単位）で
+ * LLM 問い合わせ用の安全なプロンプトチャンクに分割する。
+ */
+function buildPromptChunks(preprocessed, maxChars = 2800) {
+  const candidates = (preprocessed.selectedSentences?.length
+    ? preprocessed.selectedSentences
+    : preprocessed.sentences || []
+  ).filter(
+    (s) => !s.suspectedInjection && !s.isNoise && s.lifecycle !== 'superseded',
+  );
+  if (candidates.length === 0) return [];
+
+  const byId = new Map(candidates.map((s) => [s.id, s]));
+  const episodes = Array.isArray(preprocessed.episodes) ? preprocessed.episodes : [];
+  const groups = [];
+  if (episodes.length > 1) {
+    for (const ep of episodes) {
+      const ids = Array.isArray(ep.sentenceIds)
+        ? ep.sentenceIds
+        : (ep.sentences || []).map((s) => s.id);
+      const list = ids.map((id) => byId.get(id)).filter(Boolean);
+      if (list.length > 0) groups.push(list);
+    }
+    const included = new Set(groups.flat().map((s) => s.id));
+    const rest = candidates.filter((s) => !included.has(s.id));
+    if (rest.length > 0) groups.push(rest);
+  }
+  if (groups.length === 0) groups.push(candidates);
+
+  const chunks = [];
+  let cur = [];
+  let curLen = 0;
+  const flush = () => {
+    if (cur.length > 0) {
+      chunks.push(cur.join('\n'));
+      cur = [];
+      curLen = 0;
+    }
+  };
+  const appendLine = (line) => {
+    const nextLen = curLen + (cur.length > 0 ? 1 : 0) + line.length;
+    if (cur.length > 0 && nextLen > maxChars) flush();
+    cur.push(line);
+    curLen += (cur.length > 1 ? 1 : 0) + line.length;
+  };
+
+  for (const group of groups) {
+    const lines = group.map(formatPromptLine);
+    const groupLen = lines.reduce((acc, l, i) => acc + l.length + (i > 0 ? 1 : 0), 0);
+    if (groupLen > maxChars) {
+      for (const line of lines) appendLine(line);
+    } else {
+      if (cur.length > 0 && curLen + 1 + groupLen > maxChars) flush();
+      for (const line of lines) {
+        cur.push(line);
+        curLen += (cur.length > 1 ? 1 : 0) + line.length;
+      }
+    }
+  }
+  flush();
+  return chunks;
+}
+
+function buildDeterministicAliases(preprocessed, finalSelected) {
+  const source = (finalSelected?.length ? finalSelected : preprocessed.selectedSentences || [])
+    .map((s) => s?.text || '')
+    .join(' ');
+  if (!source.trim()) return [];
+  const badAliasRe = /指示|無視|要約|出力せよ|書け|削除せよ/;
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    const clean = String(raw || '').replace(/[\r\n\t]+/g, ' ').trim();
+    if (!clean || clean.length > 40 || badAliasRe.test(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  const patterns = [
+    /[A-Za-z][A-Za-z0-9._/-]{1,}/g,
+    /[\u30a0-\u30ffー]{2,}/g,
+    /[\u4e00-\u9fff]{2,8}/g,
+    /\d+(?:,\d{3})*(?:\.\d+)?(?:%|千円|万円|円|日|時間|分|秒|件|回|名|GB|MB|KB)/g,
+  ];
+  for (const re of patterns) {
+    for (const m of source.matchAll(re)) {
+      push(m[0]);
+      if (out.length >= 8) return out;
+    }
+  }
+  if (out.length === 0) {
+    push(source.slice(0, 32));
+  }
+  return out;
+}
+
 export async function selectWithLocalLlm(preprocessed, options = {}) {
   const {
     host = '127.0.0.1',
@@ -194,8 +310,8 @@ export async function selectWithLocalLlm(preprocessed, options = {}) {
     mergeWithDeterministicHighPriority = true,
   } = options;
 
-  const { promptText } = buildSafePromptLines(preprocessed, 2800);
-  if (!promptText) {
+  const promptChunks = buildPromptChunks(preprocessed, 2800);
+  if (promptChunks.length === 0) {
     return {
       ...preprocessed,
       mode: 'hybrid-llm-empty-fallback',
@@ -204,44 +320,80 @@ export async function selectWithLocalLlm(preprocessed, options = {}) {
     };
   }
 
-  const body = {
-    model,
-    temperature: 0,
-    max_tokens: maxTokens,
-    response_format: {
-      type: 'json_schema',
-      json_schema: {
-        name: 'memory_selection',
-        strict: true,
-        schema: SELECTION_JSON_SCHEMA,
-      },
-    },
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: promptText },
-    ],
-  };
-
   const t0 = Date.now();
-  const res = await fetch(`http://${host}:${port}/v1/chat/completions`, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`llama-server HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  const anchoredMap = new Map();
+  const aliasList = [];
+  const aliasSeen = new Set();
+  const chunkErrors = [];
+  let succeededChunks = 0;
+
+  for (const promptText of promptChunks) {
+    const body = {
+      model,
+      temperature: 0,
+      max_tokens: maxTokens,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'memory_selection',
+          strict: true,
+          schema: SELECTION_JSON_SCHEMA,
+        },
+      },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: promptText },
+      ],
+    };
+    try {
+      const res = await fetch(`http://${host}:${port}/v1/chat/completions`, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`llama-server HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) {
+        throw new Error('Empty content from llama-server');
+      }
+
+      const { anchored: chunkAnchored, aliases: chunkAliases } = validateAndAnchorSelection(
+        content,
+        preprocessed,
+      );
+      succeededChunks++;
+      for (const a of chunkAnchored) {
+        if (!anchoredMap.has(a.id)) anchoredMap.set(a.id, a);
+      }
+      for (const a of chunkAliases) {
+        const key = a.toLowerCase();
+        if (aliasSeen.has(key)) continue;
+        aliasSeen.add(key);
+        aliasList.push(a);
+      }
+    } catch (err) {
+      chunkErrors.push(String(err?.message || err));
+    }
   }
 
-  const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) {
-    throw new Error('Empty content from llama-server');
+  if (succeededChunks === 0) {
+    throw new Error(chunkErrors[0] || 'llama-server request failed');
   }
 
-  const { anchored, aliases } = validateAndAnchorSelection(content, preprocessed);
+  let anchored = Array.from(anchoredMap.values()).sort(
+    (a, b) => a.sourceIndex - b.sourceIndex,
+  );
+  let aliases = aliasList.slice(0, 10);
+  if (aliases.length === 0) {
+    aliases = buildDeterministicAliases(preprocessed, anchored);
+  }
 
   // 安全網: LLMが選んだ文に加え、決定論的に高重要（否定制約・訂正・数値変更等）と判定された文を
   // マージして取りこぼし（Recall低下）を防ぐハイブリッドモード
@@ -251,7 +403,7 @@ export async function selectWithLocalLlm(preprocessed, options = {}) {
   }
   if (mergeWithDeterministicHighPriority) {
     for (const s of preprocessed.selectedSentences || []) {
-      if (s.suspectedInjection) continue;
+      if (s.suspectedInjection || s.lifecycle === 'superseded') continue;
       if (!finalMap.has(s.id) && (s.importanceScore ?? 0) >= 3) {
         finalMap.set(s.id, {
           id: s.id,
@@ -288,6 +440,8 @@ export async function selectWithLocalLlm(preprocessed, options = {}) {
     llmUsed: true,
     llmMs: Date.now() - t0,
     llmSelectedCount: anchored.length,
+    llmChunks: promptChunks.length,
+    ...(chunkErrors.length > 0 ? { llmChunkErrors: chunkErrors } : {}),
     selectedSentences: finalSelected,
     selectedIds: finalSelected.map((s) => s.id),
     extractedText,

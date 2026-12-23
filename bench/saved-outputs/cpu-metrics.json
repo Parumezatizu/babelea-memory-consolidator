@@ -1,0 +1,45 @@
+{
+  "environment": {
+    "node": "v24.24.0",
+    "llama_cpp": "b13559 (llama-b13559-bin-ubuntu-x64.tar.gz)",
+    "llama_cpp_tarball_sha256": "d631ae492143ce7c059d2625c33a729a91aa22a75b2c14392dee2ccea6b79ecb",
+    "server_host": "127.0.0.1",
+    "server_flags": "-ngl 0 -t 2 -tb 2 -np 1 -c 4096",
+    "nice": 15,
+    "cases": 24,
+    "long_cases": 6,
+    "rss_note": "server_peak_rss_kb is VmHWM from /proc/<llama-server>/status; node_max_rss_kb is from /usr/bin/time -v"
+  },
+  "models": {
+    "1.5b": {
+      "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "eval_elapsed_ms": 342531,
+      "evaluate_stats_ms": 342448,
+      "server_peak_rss_kb": 2426628,
+      "node_max_rss_kb": 87676,
+      "calls": 24,
+      "status": "completed"
+    },
+    "3b": {
+      "model": "qwen2.5-3b-instruct-q4_k_m.gguf",
+      "eval_elapsed_ms": 649535,
+      "evaluate_stats_ms": 649444,
+      "server_peak_rss_kb": 4248888,
+      "node_max_rss_kb": 87432,
+      "calls": 24,
+      "status": "completed_after_retry",
+      "note": "First run with unmodified temp memory.mjs failed on first long case (request aborted at 60s AbortSignal.timeout). Retried after setting timeout to 300000ms in the temporary copy only; original files untouched."
+    },
+    "4b": {
+      "model": "Qwen3-4B-Q4_K_M.gguf",
+      "extra_server_flags": "--reasoning off (thinking disabled; verified response has no think tags/reasoning_content)",
+      "eval_elapsed_ms": 943361,
+      "evaluate_stats_ms": 943279,
+      "server_peak_rss_kb": 7306876,
+      "node_max_rss_kb": 87568,
+      "calls": 24,
+      "status": "completed_after_retry",
+      "note": "Same temporary-only timeout increase to 300000ms as 3b; original files untouched."
+    }
+  }
+}

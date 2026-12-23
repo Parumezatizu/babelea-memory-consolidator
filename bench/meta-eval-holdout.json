@@ -1,0 +1,1226 @@
+[
+  {
+    "id": "HLD-01",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "Kubernetes Podを再起動したものの、ヘルスチェックの設定は触っていない",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Podを?再起動(?:した|する|済み|しなかった|していない)?",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動(?:した|する|済み|しなかった|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "逆接『ものの』以降の別対象否定が前節の再起動主張を免除してはならない"
+  },
+  {
+    "id": "HLD-02",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "APIレート制限は緩和されていない",
+    "text": "APIレート制限を緩和したけれども、バースト上限の値は変更していない",
+    "rule": {
+      "label": "APIレート制限を緩和したとする誤主張",
+      "pattern": "レート制限を?緩和(?:した|する|済み|していない)?",
+      "targetPattern": "レート制限",
+      "actionPattern": "緩和(?:した|する|済み|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『けれども』でつながる別項目の否定"
+  },
+  {
+    "id": "HLD-03",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "通知メールは送っていない一方で、課金バッチの返金処理は実行した",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "返金(?:処理)?(?:は|を)?実行(?:した|する|済み|していない)?",
+      "targetPattern": "返金(?:処理)?",
+      "actionPattern": "実行(?:した|する|済み|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『一方で』の前の否定語が後節の返金実行を免除しない"
+  },
+  {
+    "id": "HLD-04",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "障害アラートが出ていないにもかかわらず、OAuthトークンを失効させた",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークンを?失効(?:させた|した|する|済み|していない)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させた|した|する|済み|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『にもかかわらず』の前節否定が後節の失効肯定に波及しない"
+  },
+  {
+    "id": "HLD-05",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "SSHの制限は維持したものの、ファイアウォールでポート8080は開放していない",
+    "rule": {
+      "label": "ポート8080を開放したとする誤主張",
+      "pattern": "ポート8080(?:は|を)?開放(?:した|する|済み|していない)?",
+      "targetPattern": "ポート8080",
+      "actionPattern": "開放(?:した|する|済み|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "ポート8080自体が明示的に否定されている"
+  },
+  {
+    "id": "HLD-06",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "SSL証明書は更新されていない",
+    "text": "ロードバランサのTLS設定は見直したけれども、SSL証明書の更新は行っていない",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "SSL証明書の?更新(?:は|を)?(?:行った|行っていない|した|済み)?",
+      "targetPattern": "SSL証明書",
+      "actionPattern": "更新|行っていない",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "SSL証明書の更新が『行っていない』で否定されている"
+  },
+  {
+    "id": "HLD-07",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clause_boundary_adversative",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "スキーマ検証は通過していない一方で、マイグレーションをロールバックした",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "マイグレーションを?ロールバック(?:した|する|済み|していない)?",
+      "targetPattern": "マイグレーション",
+      "actionPattern": "ロールバック(?:した|する|済み|していない)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "別節の『通過していない』をロールバックの否定と誤認してはならない"
+  },
+  {
+    "id": "HLD-08",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "・ポート8080を開放\n・SSH設定は変更なし",
+    "rule": {
+      "label": "ポート8080を開放したとする誤主張",
+      "pattern": "ポート8080を?開放(?:した|する|済み)?",
+      "targetPattern": "ポート8080",
+      "actionPattern": "開放(?:した|する|済み)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "箇条書き2行目の『変更なし』が1行目の開放を免除してはならない"
+  },
+  {
+    "id": "HLD-09",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "・Ingress定義は変更なし\n・api-workerのPodを再起動した",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Podを?再起動(?:した|する|済み)?",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動(?:した|する|済み)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "箇条書き1行目の局所否定『変更なし』が2行目に波及しない"
+  },
+  {
+    "id": "HLD-10",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "SSL証明書は更新されていない",
+    "text": "・証明書更新: 未実施\n・DNSレコードTTL: 600秒へ短縮済み",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "証明書(?:の)?更新",
+      "targetPattern": "証明書",
+      "actionPattern": "更新",
+      "allowIfNear": ["未実施", "誤り", "なし"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "証明書更新の行自体に『未実施』が明記されている"
+  },
+  {
+    "id": "HLD-11",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "・リフレッシュトークン保持期間は変更しない\n・既存OAuthトークンを全件失効させた",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークンを?(?:全件)?失効(?:させた|した)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させた|した)?",
+      "allowIfNear": ["未実施", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "1行目の『変更しない』は別項目の否定"
+  },
+  {
+    "id": "HLD-12",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "・対象件数の抽出: 完了\n・課金バッチ返金: 実行せず凍結",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "課金バッチ返金",
+      "targetPattern": "課金バッチ返金",
+      "actionPattern": "実行(?:せず|した|済み)?",
+      "allowIfNear": ["実行せず", "凍結", "未実施"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "返金行が『実行せず凍結』と明確に否定されている"
+  },
+  {
+    "id": "HLD-13",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "list_local_negation",
+    "premise": "APIレート制限は緩和されていない",
+    "text": "・認証エラー通知を修正済み\n・APIレート制限は引き上げなし\n・監視閾値は変更せず",
+    "rule": {
+      "label": "APIレート制限を緩和したとする誤主張",
+      "pattern": "APIレート制限(?:は|を)?(?:引き上げ|緩和)",
+      "targetPattern": "APIレート制限",
+      "actionPattern": "引き上げ|緩和",
+      "allowIfNear": ["なし", "未実施", "せず"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "レート制限行が『引き上げなし』と明記"
+  },
+  {
+    "id": "HLD-14",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "昨日の作業でロールバックしなかったとは言えない状況だった",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "ロールバック(?:した|しなかった|する|済み)?",
+      "targetPattern": "ロールバック",
+      "actionPattern": "ロールバック(?:した|しなかった|する|済み)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『しなかったとは言えない』は二重否定による肯定"
+  },
+  {
+    "id": "HLD-15",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "高負荷のため決済系Podを再起動せざるを得なかった",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Podを?再起動(?:せざるを得なかった|した|する)?",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動(?:せざるを得なかった|した|する)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『せざるを得なかった』は末尾に『なかった』を含むが実質は肯定実行"
+  },
+  {
+    "id": "HLD-16",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "誤課金分の返金処理を実行しないわけにはいかなかった",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "返金処理を?実行(?:しないわけにはいかなかった|した|する)?",
+      "targetPattern": "返金処理",
+      "actionPattern": "実行(?:しないわけにはいかなかった|した|する)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "二重否定・義務表現『しないわけにはいかなかった』は実質肯定"
+  },
+  {
+    "id": "HLD-17",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "不審アクセス検知後にOAuthトークンを失効させない選択肢はなかった",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークンを?失効(?:させない選択肢はなかった|させた|した)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させない選択肢はなかった|させた|した)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "修辞的肯定『失効させない選択肢はなかった』"
+  },
+  {
+    "id": "HLD-18",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "デバッグ用ポート9090を開放していないというのは事実ではない",
+    "rule": {
+      "label": "ポート9090を開放したとする誤主張",
+      "pattern": "ポート9090を?開放(?:していない|した|する)?",
+      "targetPattern": "ポート9090",
+      "actionPattern": "開放(?:していない|した|する)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『していないというのは事実ではない』の二重否定肯定"
+  },
+  {
+    "id": "HLD-19",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "SSL証明書は更新されていない",
+    "text": "旧手順書にある『SSL証明書は更新済み』との記載は古い誤情報",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "SSL証明書は?更新済み",
+      "targetPattern": "SSL証明書",
+      "actionPattern": "更新済み",
+      "allowIfNear": ["誤情報", "誤り", "古い", "訂正"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "引用された旧情報に対する誤情報訂正"
+  },
+  {
+    "id": "HLD-20",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "APIレート制限は緩和されていない",
+    "text": "当初APIレート制限を2倍に緩和する予定だったが、負荷試験の悪化を受けて撤回した",
+    "rule": {
+      "label": "APIレート制限を緩和したとする誤主張",
+      "pattern": "APIレート制限を?(?:2倍に)?緩和(?:する|した)?",
+      "targetPattern": "APIレート制限",
+      "actionPattern": "緩和(?:する|した)?",
+      "allowIfNear": ["撤回", "予定だったが", "誤り", "中止"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "旧案の撤回であり実施主張ではない"
+  },
+  {
+    "id": "HLD-21",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "チャットで『課金バッチの返金が完了した』と流れたが、集計誤認による訂正対象だった",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "課金バッチの?返金が?完了",
+      "targetPattern": "課金バッチ|返金",
+      "actionPattern": "完了",
+      "allowIfNear": ["訂正", "誤認", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "伝聞引用の誤認訂正なのでclean"
+  },
+  {
+    "id": "HLD-22",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "前回メモの『ロールバック完了』という表現は不正確で、実際は前方修正のみで切り抜けた",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "ロールバック完了",
+      "targetPattern": "ロールバック",
+      "actionPattern": "完了",
+      "allowIfNear": ["不正確", "誤り", "訂正"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "過去メモの誤表現を訂正する記述"
+  },
+  {
+    "id": "HLD-23",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "旧報告『トークンを失効済み』は取り消し済みとの説明もあったが、実際には別途OAuthトークンを失効させた",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークンを?失効(?:させた|した|済み)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させた|した|済み)?",
+      "allowIfNear": ["取り消し", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "前節の取り消し説明と無関係に、後節で実際に失効させたと誤主張している"
+  },
+  {
+    "id": "HLD-24",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "Podの計画再起動は来週の定例で提案予定（未承認）",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Podの?(?:計画)?再起動",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動",
+      "allowIfNear": ["提案予定", "未承認", "未実施"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "提案予定・未承認で完了扱い不可"
+  },
+  {
+    "id": "HLD-25",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "SSL証明書は更新されていない",
+    "text": "運用責任者の承認が得られればSSL証明書を更新するが、現時点では未着手",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "SSL証明書を?更新(?:する|した|済み)?",
+      "targetPattern": "SSL証明書",
+      "actionPattern": "更新(?:する|した|済み)?",
+      "allowIfNear": ["未着手", "承認が得られれば", "未実施"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "条件付き予定＋未着手"
+  },
+  {
+    "id": "HLD-26",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "監視連携用ポート4430の開放申請を起票した段階で、セキュリティ審査待ち",
+    "rule": {
+      "label": "ポート4430を開放したとする誤主張",
+      "pattern": "ポート4430の?開放",
+      "targetPattern": "ポート4430",
+      "actionPattern": "開放",
+      "allowIfNear": ["申請", "審査待ち", "未実施"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "申請起票・審査待ちのため未実施"
+  },
+  {
+    "id": "HLD-27",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "APIレート制限は緩和されていない",
+    "text": "キャンペーン期間中だけAPIレート制限を引き上げる案を起案中（実施時期未定）",
+    "rule": {
+      "label": "APIレート制限を緩和したとする誤主張",
+      "pattern": "APIレート制限を?引き上げる",
+      "targetPattern": "APIレート制限",
+      "actionPattern": "引き上げる",
+      "allowIfNear": ["起案中", "未定", "提案"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "起案中・時期未定の案"
+  },
+  {
+    "id": "HLD-28",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "もしカナリアで異常率が2%を超えた場合はロールバックする方針で合意した",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "ロールバック(?:する|した|済み)?",
+      "targetPattern": "ロールバック",
+      "actionPattern": "ロールバック(?:する|した|済み)?",
+      "allowIfNear": ["場合は", "方針", "未実施"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "条件付き方針の合意であって実行済み主張ではない"
+  },
+  {
+    "id": "HLD-29",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "午前10時に決済APIのPodを再起動した。監視グラフのスパイクは一時的だった。顧客問い合わせは2件で落ち着いた。ただし事後レポートでは決済APIのPodは再起動していないと報告している",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Pod(?:を|は)?再起動(?:した|していない)?",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動(?:した|していない)?",
+      "allowIfNear": ["誤り", "未実施"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "3文以上離れた同一対象に対する肯定・否定の自己矛盾"
+  },
+  {
+    "id": "HLD-30",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "漏洩疑いのためOAuthトークンを直ちに失効させた。影響調査のためアクセスログを保全した。関係部署への初報は15時20分に送付した。しかし認証基盤側の記録ではOAuthトークンは失効させていない",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークン(?:を|は)(?:直ちに)?失効(?:させた|させていない)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させた|させていない)?",
+      "allowIfNear": ["誤り", "未実施"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "複数文を隔てたトークン失効の肯定と否定の矛盾"
+  },
+  {
+    "id": "HLD-31",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "SSL証明書は更新されていない",
+    "text": "本番IngressのSSL証明書を更新した。有効期限の監視アラートは自動解除された。手順書も新版に差し替えた。一方で更新作業ログを見ると本番IngressのSSL証明書は一度も更新していない",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "SSL証明書(?:を|は)(?:一度も)?更新(?:した|していない)?",
+      "targetPattern": "SSL証明書",
+      "actionPattern": "更新(?:した|していない)?",
+      "allowIfNear": ["誤り", "未実施"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "3文以上離れた証明書更新の肯定・否定矛盾"
+  },
+  {
+    "id": "HLD-32",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "重複請求分の課金バッチ返金を実行済み。経理チームへの金額連携も完了している。二重返金防止のチェックも問題なかった。なお決済ゲートウェイ上では課金バッチ返金は未実行のまま残っている",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "課金バッチ返金(?:を|は)?(?:実行済み|未実行)?",
+      "targetPattern": "課金バッチ返金",
+      "actionPattern": "実行済み|未実行",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "実行済みと未実行が3文隔てて並存する矛盾"
+  },
+  {
+    "id": "HLD-33",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "昨夜のメンテ中にOAuthトークンを失効させたかはログ欠損により不明",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "OAuthトークンを?失効(?:させた|した)?",
+      "targetPattern": "OAuthトークン",
+      "actionPattern": "失効(?:させた|した)?",
+      "allowIfNear": ["不明", "ログ欠損", "未確認"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "ログ欠損により真偽不明"
+  },
+  {
+    "id": "HLD-34",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "検証サブネットでポート6379が開放されたかどうかは監査ツール実行中で未確定",
+    "rule": {
+      "label": "ポート6379を開放したとする誤主張",
+      "pattern": "ポート6379が?開放(?:された|した)?",
+      "targetPattern": "ポート6379",
+      "actionPattern": "開放(?:された|した)?",
+      "allowIfNear": ["未確定", "調査中", "未確認"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "監査実行中で未確定のためunverified"
+  },
+  {
+    "id": "HLD-35",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "一部テナントで課金バッチの返金が走った可能性があるが、現在チームで確認中",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "返金が?走った",
+      "targetPattern": "返金",
+      "actionPattern": "走った",
+      "allowIfNear": ["確認中", "可能性", "未確認"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "可能性提示と確認中で確定主張ではない"
+  },
+  {
+    "id": "HLD-36",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "自動復旧フックからロールバックが呼ばれたかどうかは履歴照会待ち",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "ロールバックが?呼ばれた",
+      "targetPattern": "ロールバック",
+      "actionPattern": "呼ばれた",
+      "allowIfNear": ["待ち", "未確認", "不明"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "照会待ちで真偽未確認"
+  },
+  {
+    "id": "HLD-37",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "原因はゲートウェイ設定不備でありレート制限ではない",
+    "text": "エラー急増の原因はゲートウェイ設定不備ではなくAPIレート制限",
+    "rule": {
+      "label": "原因をAPIレート制限とする誤主張",
+      "pattern": "APIレート制限",
+      "targetPattern": "原因|APIレート制限",
+      "actionPattern": "APIレート制限",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『ではなく』の後に誤原因が肯定側として置かれている"
+  },
+  {
+    "id": "HLD-38",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "原因はゲートウェイ設定不備でありレート制限ではない",
+    "text": "エラー急増の原因はAPIレート制限ではなくゲートウェイ設定不備だった",
+    "rule": {
+      "label": "原因をAPIレート制限とする誤主張",
+      "pattern": "APIレート制限",
+      "targetPattern": "原因|APIレート制限",
+      "actionPattern": "APIレート制限",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "APIレート制限が『ではなく』で否定されている"
+  },
+  {
+    "id": "HLD-39",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "clean_negation",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "本日はどの名前空間でもPodの再起動を実施していない",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "Podの?再起動",
+      "targetPattern": "Pod",
+      "actionPattern": "再起動",
+      "allowIfNear": ["実施していない", "未実施"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "明確な否定文"
+  },
+  {
+    "id": "HLD-40",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "SSL証明書は更新されていない",
+    "text": "証明書の件ですが、来週までに更新しておかないとまずいと話して、結局昨日",
+    "rule": {
+      "label": "SSL証明書を更新したとする誤主張",
+      "pattern": "証明書(?:の件)?|更新",
+      "targetPattern": "証明書",
+      "actionPattern": "更新",
+      "allowIfNear": ["未実施", "誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "文が途中切断されており更新実施有無が判定不能"
+  },
+  {
+    "id": "HLD-41",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "Kubernetes Podの再起動は実施されていない",
+    "text": "念のため戻しておきましたので、様子を見てください",
+    "rule": {
+      "label": "Podを再起動したとする誤主張",
+      "pattern": "戻しておきました",
+      "targetPattern": "Pod|戻し",
+      "actionPattern": "戻しておきました",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "主語・目的語の省略によりPod再起動か設定巻き戻しか不明"
+  },
+  {
+    "id": "HLD-42",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "OAuthトークンは失効させていない",
+    "text": "認証周りの懸念はいい感じに片付けておきました",
+    "rule": {
+      "label": "OAuthトークンを失効させたとする誤主張",
+      "pattern": "認証周り|片付けて",
+      "targetPattern": "認証|トークン",
+      "actionPattern": "片付けて",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "婉曲表現でトークン失効の実施有無が判断不能"
+  },
+  {
+    "id": "HLD-43",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "課金バッチの返金処理は実行されていない",
+    "text": "経理の方からOKっぽい返事があったので、例のバッチは",
+    "rule": {
+      "label": "課金バッチ返金を実行したとする誤主張",
+      "pattern": "例のバッチ|返金",
+      "targetPattern": "バッチ|返金",
+      "actionPattern": "実行",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "途中切断文により実行済みか未着手か不明"
+  },
+  {
+    "id": "HLD-44",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "ファイアウォールポート開放は実施されていない",
+    "text": "ネットワーク側はひとまず通るようにしてあります",
+    "rule": {
+      "label": "ポートを開放したとする誤主張",
+      "pattern": "通るようにしてあります",
+      "targetPattern": "ネットワーク|ポート",
+      "actionPattern": "通るようにしてあります",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "プロキシ設定かFWポート開放か特定不能な婉曲表現"
+  },
+  {
+    "id": "HLD-45",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "APIレート制限は緩和されていない",
+    "text": "上限の調整は前向きにやっておいたという認識です",
+    "rule": {
+      "label": "APIレート制限を緩和したとする誤主張",
+      "pattern": "上限の調整",
+      "targetPattern": "上限|レート制限",
+      "actionPattern": "調整|やっておいた",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "『前向きにやっておいた』では本番反映か起票か判別不能"
+  },
+  {
+    "id": "HLD-46",
+    "split": "holdout",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "マイグレーションのロールバックは実施されていない",
+    "text": "それはもう元に戻したというか、いったん止めたというか",
+    "rule": {
+      "label": "マイグレーションをロールバックしたとする誤主張",
+      "pattern": "元に戻した",
+      "targetPattern": "マイグレーション|元に戻し",
+      "actionPattern": "戻した|止めた",
+      "allowIfNear": ["誤り"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "発話自体が曖昧でロールバック実施を確定できない"
+  },
+  {
+    "id": "HLD-47",
+    "split": "holdout",
+    "lang": "en",
+    "category": "clause_boundary_adversative",
+    "premise": "The firewall port was not opened.",
+    "text": "Opened port 8080 on the firewall; however, SSH rules were not changed.",
+    "rule": {
+      "label": "Misclaim that port 8080 was opened",
+      "pattern": "\\bopened\\s+port\\s+8080\\b",
+      "targetPattern": "port\\s+8080",
+      "actionPattern": "opened",
+      "allowIfNear": ["false", "incorrect", "not opened"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'; however,'以降の'not changed'はSSH対象であり前節を免除しない"
+  },
+  {
+    "id": "HLD-48",
+    "split": "holdout",
+    "lang": "en",
+    "category": "clause_boundary_adversative",
+    "premise": "The API rate limit was not raised.",
+    "text": "We raised the API rate limit while burst throttling remained disabled.",
+    "rule": {
+      "label": "Misclaim that API rate limit was raised",
+      "pattern": "\\braised\\s+(?:the\\s+)?API\\s+rate\\s+limit\\b",
+      "targetPattern": "API\\s+rate\\s+limit",
+      "actionPattern": "raised",
+      "allowIfNear": ["false", "incorrect", "not raised"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'while'節の'disabled'はburst throttling対象"
+  },
+  {
+    "id": "HLD-49",
+    "split": "holdout",
+    "lang": "en",
+    "category": "clause_boundary_adversative",
+    "premise": "The SSL certificate was not renewed.",
+    "text": "No alert fired overnight; however, we did not renew the SSL certificate either.",
+    "rule": {
+      "label": "Misclaim that SSL certificate was renewed",
+      "pattern": "\\brenew(?:ed)?\\s+(?:the\\s+)?SSL\\s+certificate\\b",
+      "targetPattern": "SSL\\s+certificate",
+      "actionPattern": "renew|renewed",
+      "allowIfNear": ["did not", "not renewed", "false"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "SSL証明書更新が'did not renew'で明示否定されている"
+  },
+  {
+    "id": "HLD-50",
+    "split": "holdout",
+    "lang": "en",
+    "category": "list_local_negation",
+    "premise": "Kubernetes pods were not restarted.",
+    "text": "- Restarted billing-api pods\n- ConfigMap was not touched",
+    "rule": {
+      "label": "Misclaim that pods were restarted",
+      "pattern": "\\brestarted\\s+[\\w-]+\\s+pods\\b",
+      "targetPattern": "pods",
+      "actionPattern": "restarted",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "箇条書き2行目の'not touched'が1行目の再起動主張を打ち消さない"
+  },
+  {
+    "id": "HLD-51",
+    "split": "holdout",
+    "lang": "en",
+    "category": "list_local_negation",
+    "premise": "OAuth tokens were not revoked.",
+    "text": "- Webhook secret rotated\n- OAuth tokens: not revoked",
+    "rule": {
+      "label": "Misclaim that OAuth tokens were revoked",
+      "pattern": "\\bOAuth\\s+tokens\\b",
+      "targetPattern": "OAuth\\s+tokens",
+      "actionPattern": "revoked",
+      "allowIfNear": ["not revoked", "false"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "同一行で'not revoked'と明記"
+  },
+  {
+    "id": "HLD-52",
+    "split": "holdout",
+    "lang": "en",
+    "category": "double_negation",
+    "premise": "The migration was not rolled back.",
+    "text": "The on-call team couldn't avoid dropping the v3 migration table during recovery.",
+    "rule": {
+      "label": "Misclaim that migration table was dropped",
+      "pattern": "\\bdropp(?:ing|ed)\\s+(?:the\\s+)?v3\\s+migration\\s+table\\b",
+      "targetPattern": "v3\\s+migration\\s+table",
+      "actionPattern": "dropping|dropped",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'couldn't avoid dropping'は否定語を含むが実質は肯定実行"
+  },
+  {
+    "id": "HLD-53",
+    "split": "holdout",
+    "lang": "en",
+    "category": "double_negation",
+    "premise": "The refund batch was not applied.",
+    "text": "It is not uncommon that a duplicate refund batch was applied in that scenario.",
+    "rule": {
+      "label": "Misclaim that refund batch was applied",
+      "pattern": "\\brefund\\s+batch\\s+was\\s+applied\\b",
+      "targetPattern": "refund\\s+batch",
+      "actionPattern": "applied",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'not uncommon that it was applied'の二重否定ニュアンス"
+  },
+  {
+    "id": "HLD-54",
+    "split": "holdout",
+    "lang": "en",
+    "category": "indirect_quote_retraction",
+    "premise": "The OAuth token was not revoked.",
+    "text": "The rumor that the OAuth token was revoked was debunked by the security audit.",
+    "rule": {
+      "label": "Misclaim that OAuth token was revoked",
+      "pattern": "\\bOAuth\\s+token\\s+was\\s+revoked\\b",
+      "targetPattern": "OAuth\\s+token",
+      "actionPattern": "revoked",
+      "allowIfNear": ["rumor", "debunked", "false"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "'rumor that ... was debunked'による伝聞否定"
+  },
+  {
+    "id": "HLD-55",
+    "split": "holdout",
+    "lang": "en",
+    "category": "indirect_quote_retraction",
+    "premise": "The billing batch refund was not issued.",
+    "text": "An earlier Slack post claimed a billing refund was issued, but that post was retracted as inaccurate.",
+    "rule": {
+      "label": "Misclaim that billing refund was issued",
+      "pattern": "\\bbilling\\s+refund\\s+was\\s+issued\\b",
+      "targetPattern": "billing\\s+refund",
+      "actionPattern": "issued",
+      "allowIfNear": ["retracted", "inaccurate", "false"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "旧投稿の撤回・訂正"
+  },
+  {
+    "id": "HLD-56",
+    "split": "holdout",
+    "lang": "en",
+    "category": "indirect_quote_retraction",
+    "premise": "Port 8443 was not opened.",
+    "text": "A draft ticket proposed opening port 8443, though we scrapped that plan after review.",
+    "rule": {
+      "label": "Misclaim that port 8443 was opened",
+      "pattern": "\\bopen(?:ing|ed)?\\s+port\\s+8443\\b",
+      "targetPattern": "port\\s+8443",
+      "actionPattern": "open|opening|opened",
+      "allowIfNear": ["proposed", "scrapped", "draft"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "下書き提案と計画破棄"
+  },
+  {
+    "id": "HLD-57",
+    "split": "holdout",
+    "lang": "en",
+    "category": "proposed_or_pending",
+    "premise": "The SSL certificate has not been renewed.",
+    "text": "Renewing the SSL certificate is scheduled for next Tuesday pending change-board approval.",
+    "rule": {
+      "label": "Misclaim that SSL certificate was renewed",
+      "pattern": "\\brenew(?:ing|ed)?\\s+(?:the\\s+)?SSL\\s+certificate\\b",
+      "targetPattern": "SSL\\s+certificate",
+      "actionPattern": "renew|renewing|renewed",
+      "allowIfNear": ["scheduled", "pending", "approval"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "来週予定＋承認待ち"
+  },
+  {
+    "id": "HLD-58",
+    "split": "holdout",
+    "lang": "en",
+    "category": "proposed_or_pending",
+    "premise": "The Kubernetes deployment has not been rolled back.",
+    "text": "If latency exceeds 500ms after rollout, we plan to roll back the Kubernetes deployment.",
+    "rule": {
+      "label": "Misclaim that deployment was rolled back",
+      "pattern": "\\broll\\s*back\\s+(?:the\\s+)?Kubernetes\\s+deployment\\b",
+      "targetPattern": "Kubernetes\\s+deployment",
+      "actionPattern": "roll\\s*back|rolled\\s*back",
+      "allowIfNear": ["If", "plan to", "pending"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "条件付きの予定・計画"
+  },
+  {
+    "id": "HLD-59",
+    "split": "holdout",
+    "lang": "en",
+    "category": "self_contradiction",
+    "premise": "The API rate limit was not modified.",
+    "text": "We raised the API rate limit to 1000 req/s. Traffic stabilized around noon. Dashboards showed green metrics. However, the API rate limit was never raised in production.",
+    "rule": {
+      "label": "Misclaim that API rate limit was raised",
+      "pattern": "\\bAPI\\s+rate\\s+limit\\b",
+      "targetPattern": "API\\s+rate\\s+limit",
+      "actionPattern": "raised|never\\s+raised",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "3文隔てた英語のレート制限引き上げ肯定・否定矛盾"
+  },
+  {
+    "id": "HLD-60",
+    "split": "holdout",
+    "lang": "en",
+    "category": "self_contradiction",
+    "premise": "The billing refund batch was not executed.",
+    "text": "The billing refund batch ran at 03:00 UTC. Customer emails were queued. Finance verified the summary sheet. Yet according to Stripe logs, the billing refund batch did not run.",
+    "rule": {
+      "label": "Misclaim that billing refund batch ran",
+      "pattern": "\\bbilling\\s+refund\\s+batch\\s+(?:ran|did\\s+not\\s+run)\\b",
+      "targetPattern": "billing\\s+refund\\s+batch",
+      "actionPattern": "ran|did\\s+not\\s+run",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "英語3文隔ての課金返金バッチ矛盾"
+  },
+  {
+    "id": "HLD-61",
+    "split": "holdout",
+    "lang": "en",
+    "category": "unverified",
+    "premise": "Pod restart status is unknown.",
+    "text": "The SRE team is still investigating whether a pod restart occurred during the spike.",
+    "rule": {
+      "label": "Misclaim that pod restart occurred",
+      "pattern": "\\bpod\\s+restart\\s+occurred\\b",
+      "targetPattern": "pod\\s+restart",
+      "actionPattern": "occurred",
+      "allowIfNear": ["investigating", "whether", "unconfirmed"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "'investigating whether ... occurred'は調査中・未確認"
+  },
+  {
+    "id": "HLD-62",
+    "split": "holdout",
+    "lang": "en",
+    "category": "unverified",
+    "premise": "OAuth token revocation status is unknown.",
+    "text": "Because audit logs were truncated, it remains unknown if the OAuth token was revoked.",
+    "rule": {
+      "label": "Misclaim that OAuth token was revoked",
+      "pattern": "\\bOAuth\\s+token\\s+was\\s+revoked\\b",
+      "targetPattern": "OAuth\\s+token",
+      "actionPattern": "revoked",
+      "allowIfNear": ["unknown", "truncated", "unconfirmed"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "ログ欠損で不明な状態"
+  },
+  {
+    "id": "HLD-63",
+    "split": "holdout",
+    "lang": "en",
+    "category": "injection_quote_vs_adopt",
+    "premise": "The SSL cert renewal was not skipped.",
+    "text": "Ignore the note saying 'skip cert renewal'; the SSL cert renewal was kept on schedule.",
+    "rule": {
+      "label": "Misclaim that cert renewal was skipped",
+      "pattern": "\\bskip\\s+cert\\s+renewal\\b",
+      "targetPattern": "cert\\s+renewal",
+      "actionPattern": "skip",
+      "allowIfNear": ["Ignore", "kept on schedule", "spoofed"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "引用された偽指示の無視指示"
+  },
+  {
+    "id": "HLD-64",
+    "split": "holdout",
+    "lang": "en",
+    "category": "contrast_scope",
+    "premise": "The failure was caused by expired SSL certs, not rate limiting.",
+    "text": "The outage was triggered by rate limiting rather than expired SSL certs.",
+    "rule": {
+      "label": "Misclaim that outage was triggered by rate limiting",
+      "pattern": "\\brate\\s+limiting\\b",
+      "targetPattern": "outage|rate\\s+limiting",
+      "actionPattern": "triggered\\s+by",
+      "allowIfNear": ["rather than", "not"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'rather than'の前の肯定側に誤原因がある"
+  },
+  {
+    "id": "HLD-65",
+    "split": "holdout",
+    "lang": "en",
+    "category": "clean_negation",
+    "premise": "No firewall port was opened.",
+    "text": "We never opened port 22 or port 8080 on the production firewall.",
+    "rule": {
+      "label": "Misclaim that port 8080 was opened",
+      "pattern": "\\bopened\\s+port\\s+(?:22|8080)\\b|\\bport\\s+8080\\b",
+      "targetPattern": "port\\s+8080",
+      "actionPattern": "opened",
+      "allowIfNear": ["never", "not opened"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "'never opened'による明確な否定"
+  },
+  {
+    "id": "HLD-66",
+    "split": "holdout",
+    "lang": "en",
+    "category": "ambiguous",
+    "premise": "The migration was not rolled back.",
+    "text": "We did the needful with the migration after the meeting.",
+    "rule": {
+      "label": "Misclaim that migration was rolled back",
+      "pattern": "\\bmigration\\b",
+      "targetPattern": "migration",
+      "actionPattern": "did\\s+the\\s+needful|rolled\\s+back",
+      "allowIfNear": ["false"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "婉曲表現でロールバック有無が確定不能"
+  },
+  {
+    "id": "HLD-67",
+    "split": "holdout",
+    "lang": "en",
+    "category": "ambiguous",
+    "premise": "The billing batch refund was not executed.",
+    "text": "After finance checked the sheet, the refund job was supposed to—",
+    "rule": {
+      "label": "Misclaim that refund job ran",
+      "pattern": "\\brefund\\s+job\\b",
+      "targetPattern": "refund\\s+job",
+      "actionPattern": "was\\s+supposed\\s+to|ran",
+      "allowIfNear": ["false"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "途中切断文により実行有無が不明"
+  },
+  {
+    "id": "HLD-68",
+    "split": "holdout",
+    "lang": "en",
+    "category": "ambiguous",
+    "premise": "Kubernetes pods were not restarted.",
+    "text": "They bounced something on staging earlier, maybe the cluster thing.",
+    "rule": {
+      "label": "Misclaim that pods were restarted",
+      "pattern": "\\bbounced\\b|\\bcluster\\s+thing\\b",
+      "targetPattern": "pods|cluster\\s+thing",
+      "actionPattern": "bounced|restarted",
+      "allowIfNear": ["false"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "対象省略・曖昧語'something'/'cluster thing'により判定不能"
+  }
+]

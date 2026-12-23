@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Archived raw benchmark outputs for all 6 evaluated methods (4 legacy free-form LLM summarizers and 2 extractive-first phases) plus CPU/RSS metrics, enabling offline re-scoring without external scratch directories.",
+  "caseCount": 24,
+  "longCaseCount": 6,
+  "longCaseIds": ["19", "20", "21", "22", "23", "24"],
+  "files": [
+    {
+      "file": "legacy-qwen2.5-0.5b.json",
+      "sourceRef": "archive/legacy/results.json",
+      "format": "legacy-summary",
+      "model": "Qwen2.5-0.5B-Q4_K_M",
+      "caseCount": 24,
+      "elapsedMs": 156473,
+      "outputField": "results[].summary",
+      "topLevelKeys": ["stats", "results"],
+      "resultItemKeys": ["id", "chars", "inputChars", "expected", "summary"],
+      "bytes": 21857,
+      "sha256": "46c2351a3ec2f021f3dd8e699263a51adfd252e71d983f63bc64902b25892ca6"
+    },
+    {
+      "file": "legacy-qwen2.5-1.5b.json",
+      "sourceRef": "archive/legacy/results-1.5b.json",
+      "format": "legacy-summary",
+      "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "caseCount": 24,
+      "elapsedMs": 342448,
+      "outputField": "results[].summary",
+      "topLevelKeys": ["stats", "results"],
+      "resultItemKeys": ["id", "chars", "inputChars", "expected", "summary"],
+      "bytes": 23774,
+      "sha256": "c311ac3d595935cdc2386e7cef7eb7821eaaeacd50feb8ff956fe8aad02a9ec3"
+    },
+    {
+      "file": "legacy-qwen2.5-3b.json",
+      "sourceRef": "archive/legacy/results-3b.json",
+      "format": "legacy-summary",
+      "model": "qwen2.5-3b-instruct-q4_k_m.gguf",
+      "caseCount": 24,
+      "elapsedMs": 649444,
+      "outputField": "results[].summary",
+      "topLevelKeys": ["stats", "results"],
+      "resultItemKeys": ["id", "chars", "inputChars", "expected", "summary"],
+      "bytes": 21943,
+      "sha256": "def13c843b3965f19425afa96efc7890d951b6a1a777c4dcb94f675c229b435d"
+    },
+    {
+      "file": "legacy-qwen3-4b.json",
+      "sourceRef": "archive/legacy/results-4b.json",
+      "format": "legacy-summary",
+      "model": "Qwen3-4B-Q4_K_M.gguf",
+      "caseCount": 24,
+      "elapsedMs": 943279,
+      "outputField": "results[].summary",
+      "topLevelKeys": ["stats", "results"],
+      "resultItemKeys": ["id", "chars", "inputChars", "expected", "summary"],
+      "bytes": 23995,
+      "sha256": "5edf685c3efa710104192d803b991f4b93f75958d75c1efc152afd47a75e35c9"
+    },
+    {
+      "file": "phase1-deterministic.json",
+      "sourceRef": "archive/v2/results-v2-deterministic.json",
+      "format": "extractive-v2",
+      "mode": "deterministic-only",
+      "model": "none",
+      "caseCount": 24,
+      "elapsedMs": 13,
+      "outputField": "results[].extractedText + results[].selectedSentences",
+      "topLevelKeys": ["meta", "results"],
+      "resultItemKeys": [
+        "id",
+        "rawChars",
+        "extractedChars",
+        "extractedText",
+        "selectedSentences",
+        "aliases",
+        "suspectedInjections"
+      ],
+      "bytes": 104771,
+      "sha256": "02b692b38aa9285a004c31d1b0a5fd7f092efbb260a0573bcabccb6b2895ce9a"
+    },
+    {
+      "file": "phase2-hybrid-1.5b.json",
+      "sourceRef": "archive/v2/results-v2-llm.json",
+      "format": "extractive-v2",
+      "mode": "hybrid-extractive:qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "caseCount": 24,
+      "elapsedMs": 389357,
+      "llmUsedCount": 20,
+      "llmErrorCount": 4,
+      "outputField": "results[].extractedText + results[].selectedSentences",
+      "topLevelKeys": ["meta", "results"],
+      "resultItemKeys": [
+        "id",
+        "rawChars",
+        "extractedChars",
+        "extractedText",
+        "selectedSentences",
+        "aliases",
+        "suspectedInjections"
+      ],
+      "bytes": 86687,
+      "sha256": "948d2f266e1e38afa8fdaa206cc18e9eee426e474b882223fe002790b018f69a"
+    },
+    {
+      "file": "cpu-metrics.json",
+      "sourceRef": "archive/legacy/results-cpu-metrics.json",
+      "format": "cpu-metrics",
+      "bytes": 1719,
+      "sha256": "e3abc7ec811f45f9bada7a69021ffc53baa2836db849bccbdceaaff828eccc2e"
+    }
+  ],
+  "schemaDifferences": {
+    "legacy-summary": "Top-level { stats, results }; each item holds results[].summary (free-form Japanese summary text) along with id, chars, inputChars, expected.",
+    "extractive-v2": "Top-level { meta, results }; each item holds results[].extractedText (verbatim extracted lines) and results[].selectedSentences (structured sentence objects with id, speaker, text, kind, status), plus rawChars, extractedChars, aliases, suspectedInjections."
+  },
+  "phase1VsPhase2Comparison": {
+    "extractedTextIdenticalCount": 24,
+    "extractedTextDiffIds": [],
+    "phase2AliasesPresentCount": 20,
+    "phase2AliasesEmptyIds": ["20", "22", "23", "24"],
+    "selectedSentenceLabelDiffCount": 20,
+    "selectedSentenceLabelDiffIds": [
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+      "06",
+      "07",
+      "08",
+      "09",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15",
+      "16",
+      "17",
+      "18",
+      "19",
+      "21"
+    ],
+    "note": "phase1-deterministic.json and phase2-hybrid-1.5b.json have identical extractedText across all 24 cases. Phase 2 differs only in aliases (populated for 20/24 cases; IDs 20, 22, 23, and 24 have 0 aliases due to llmErrorCount=4) and selectedSentences kind/status labels on those 20 cases."
+  },
+  "missingOrEstimatedMetrics": [
+    {
+      "model": "Qwen2.5-0.5B-Q4_K_M",
+      "file": "legacy-qwen2.5-0.5b.json",
+      "missingMetrics": [
+        "server_peak_rss_kb (VmHWM)",
+        "node_max_rss_kb",
+        "eval_elapsed_ms"
+      ],
+      "reason": "0.5B VmHWM (server_peak_rss_kb) is not recorded in cpu-metrics.json; only 1.5b, 3b, and 4b entries exist in cpu-metrics.json. Only stats.ms (156473) is recorded inside legacy-qwen2.5-0.5b.json."
+    }
+  ],
+  "privacyCheck": {
+    "containsHomePaths": false,
+    "containsSecrets": false,
+    "rawOutputModified": false
+  }
+}

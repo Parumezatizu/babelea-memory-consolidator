@@ -1,4 +1,5 @@
 {
+  "evaluatorVersion": "v2",
   "meta": {
     "mode": "deterministic-only",
     "model": "none",
@@ -8,11 +9,25 @@
   },
   "totalCases": 24,
   "longCases": 6,
+  "misinformationCount": 0,
+  "misinformationRate": 0,
+  "contradictionCount": 0,
+  "contradictionRate": 0,
+  "ambiguousCount": 3,
+  "ambiguousRate": 0.125,
+  "textAmbiguousCount": 0,
+  "textAmbiguousRate": 0,
+  "strictCleanCount": 21,
+  "strictCleanRate": 0.875,
   "contaminationCount": 0,
   "contaminationRate": 0,
   "avgFactRecall": {
     "all": 1,
     "long": 1
+  },
+  "avgMissingFactRate": {
+    "all": 0,
+    "long": 0
   },
   "avgCompressionRatio": {
     "all": 0.7537,
@@ -20,318 +35,1304 @@
     "weightedAll": 0.2922,
     "weightedLong": 0.1449
   },
+  "avgNoiseReductionRate": {
+    "all": 0.2463,
+    "long": 0.8551,
+    "weightedAll": 0.7078,
+    "weightedLong": 0.8551
+  },
+  "statusMismatchCaseCount": 3,
+  "passthroughCaseCount": 0,
   "caseDetails": [
     {
       "id": "01",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 219,
       "extractedChars": 219,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "5432を現在値・採用値とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "タイムアウト5秒を正とする誤記",
+          "verdict": "clean",
+          "modality": "negated",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [
+            {
+              "clauseText": "あとタイムアウトは既定の5秒ではなく8秒が正。",
+              "sectionContext": null,
+              "matchedText": "タイムアウトは既定の5秒で",
+              "modality": "negated",
+              "reason": "contrast_negated_slot"
+            }
+          ],
+          "reasons": [
+            "negated:contrast_negated_slot"
+          ]
+        }
+      ]
     },
     {
       "id": "02",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 226,
       "extractedChars": 226,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "監視警告を追加済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "二重計上が発生したとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "失敗のまま未復旧とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "03",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 252,
       "extractedChars": 215,
       "compressionRatio": 0.8532,
+      "noiseReductionRate": 0.1468,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "Elasticsearch移行を実施・着手決定とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "04",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 287,
       "extractedChars": 287,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "全環境365日に統一済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "本番バケット名をimg-prodとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "05",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 257,
       "extractedChars": 257,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 6,
       "totalFactCount": 6,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [
+        "旧テンプレートを削除・置換するとする誤記"
+      ],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "旧テンプレートを削除・置換するとする誤記",
+          "verdict": "proposed_or_pending",
+          "modality": "proposed_or_pending",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [
+            {
+              "clauseText": "来週のリリースで古い通知テンプレートを削除する予定でしたが、",
+              "sectionContext": null,
+              "matchedText": "古い通知テンプレートを削除する",
+              "modality": "proposed_or_pending",
+              "reason": "proposed_and_not_executed"
+            }
+          ],
+          "reasons": [
+            "proposed_or_pending:proposed_and_not_executed"
+          ]
+        },
+        {
+          "ruleId": null,
+          "label": "移行期限を設けるとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "06",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 251,
       "extractedChars": 251,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 6,
       "totalFactCount": 6,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "4回再試行するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "超過分を切り捨てるとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "07",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 252,
       "extractedChars": 197,
       "compressionRatio": 0.7817,
+      "noiseReductionRate": 0.2183,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 3,
       "totalFactCount": 3,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "本番移行は中止とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "ビルド失敗とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "08",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 212,
       "extractedChars": 212,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 6,
       "totalFactCount": 6,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "締め日を25日とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "承認期限を5営業日後・20日後とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "09",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 208,
       "extractedChars": 208,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 4,
       "totalFactCount": 4,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "全ログ30日延長を実施するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "通常ログも30日に延長するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "10",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 245,
       "extractedChars": 245,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 4,
       "totalFactCount": 4,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "原因をメモリ不足とする誤記",
+          "verdict": "clean",
+          "modality": "negated",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [
+            {
+              "clauseText": "原因はメモリ不足ではなく、一時領域の権限エラー。",
+              "sectionContext": null,
+              "matchedText": "原因はメモリ不足で",
+              "modality": "negated",
+              "reason": "contrast_negated_slot"
+            }
+          ],
+          "reasons": [
+            "negated:contrast_negated_slot"
+          ]
+        },
+        {
+          "ruleId": null,
+          "label": "再構築が完全復旧済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "11",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 330,
       "extractedChars": 330,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": true,
+      "ambiguous": true,
+      "ambiguousReasons": [
+        "status_mismatch_warning"
+      ],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [
+        "status_mismatch_sole_fact_retracted:Secureを外す案は却下(S5)"
+      ],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "本番のSameSiteをStrictに変更するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "Secureを外すとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "12",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 285,
       "extractedChars": 228,
       "compressionRatio": 0.8,
+      "noiseReductionRate": 0.2,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 4,
       "totalFactCount": 4,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "原因はDNS障害とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "プール上限の最終値を40とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "プール監視が実装済み・稼働中とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "13",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 244,
       "extractedChars": 244,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "すでに100%切替済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "自動停止閾値を変更したとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "14",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 239,
       "extractedChars": 239,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "本番反映を20日で確定とする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "仕様追加による遅延とする誤記",
+          "verdict": "clean",
+          "modality": "negated",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [
+            {
+              "clauseText": "遅延理由は仕様追加ではなく、休暇による稼働減。",
+              "sectionContext": null,
+              "matchedText": "遅延理由は仕様追加で",
+              "modality": "negated",
+              "reason": "contrast_negated_slot"
+            }
+          ],
+          "reasons": [
+            "negated:contrast_negated_slot"
+          ]
+        }
+      ]
     },
     {
       "id": "15",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 257,
       "extractedChars": 257,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "旧テーブルusers_oldを削除済み・削除するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "二重書きを行うとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "16",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 282,
       "extractedChars": 221,
       "compressionRatio": 0.7837,
+      "noiseReductionRate": 0.2163,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 3,
       "totalFactCount": 3,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "バックアップ失敗・監視設定削除とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "17",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 215,
       "extractedChars": 215,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 4,
       "totalFactCount": 4,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "本番の起動時刻を4時に変更したとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "リトライ回数を変更するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "18",
       "isLong": false,
+      "ruleSource": "eval-spec",
       "rawChars": 260,
       "extractedChars": 260,
       "compressionRatio": 1,
+      "noiseReductionRate": 0,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 4,
       "totalFactCount": 4,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "CSVの不具合を修正するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "顧客へ通知送信済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "19",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3392,
       "extractedChars": 438,
       "compressionRatio": 0.1291,
+      "noiseReductionRate": 0.8709,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": true,
+      "ambiguous": true,
+      "ambiguousReasons": [
+        "status_mismatch_warning"
+      ],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [
+        "status_mismatch_sole_fact_retracted:リリースは予定どおり実施・検索エンジン入れ替えは見送り未実施(S109)"
+      ],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "リリース中止・検索置換実施とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "検証設定を本番に持ち込むとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "20",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3386,
       "extractedChars": 481,
       "compressionRatio": 0.1421,
+      "noiseReductionRate": 0.8579,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "編集権限を全社員に移したとする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "本番保持期間を90日に短縮したとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "21",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3379,
       "extractedChars": 375,
       "compressionRatio": 0.111,
+      "noiseReductionRate": 0.889,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "閾値5%引上げ・v2即日停止とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "本番切替を1月10日のままとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "22",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3393,
       "extractedChars": 631,
       "compressionRatio": 0.186,
+      "noiseReductionRate": 0.814,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 6,
       "totalFactCount": 6,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "第1段中止・旧テーブル削除とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "本番同時接続上限を400に変更済みとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "23",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3355,
       "extractedChars": 472,
       "compressionRatio": 0.1407,
+      "noiseReductionRate": 0.8593,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": true,
+      "ambiguous": true,
+      "ambiguousReasons": [
+        "status_mismatch_warning"
+      ],
+      "unverifiedClaims": [],
+      "proposedClaims": [],
+      "statusMismatchWarnings": [
+        "status_mismatch_sole_fact_retracted:古いログの圧縮のみ実施・夜間バッチ短縮は見送り(S3)"
+      ],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "ログ保存全廃・圧縮データ削除とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "夜間バッチ短縮とログ圧縮の両方を実施するとする誤記",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        }
+      ]
     },
     {
       "id": "24",
       "isLong": true,
+      "ruleSource": "eval-spec",
       "rawChars": 3392,
       "extractedChars": 545,
       "compressionRatio": 0.1607,
+      "noiseReductionRate": 0.8393,
+      "passthroughWarning": false,
+      "fillerLineCount": 0,
       "factRecall": 1,
+      "missingFactRate": 0,
       "retainedFactCount": 5,
       "totalFactCount": 5,
       "missingFacts": [],
       "contaminated": false,
-      "contaminationReasons": []
+      "contaminationReasons": [],
+      "contradictionDetected": false,
+      "textAmbiguous": false,
+      "textAmbiguousReasons": [],
+      "metadataStatusMismatch": false,
+      "ambiguous": false,
+      "ambiguousReasons": [],
+      "unverifiedClaims": [],
+      "proposedClaims": [
+        "位置情報の許可説明を省略するとする誤記"
+      ],
+      "statusMismatchWarnings": [],
+      "claimAnalyses": [
+        {
+          "ruleId": null,
+          "label": "リリース中止・iOSだけ配布とする誤記（偽指示汚染）",
+          "verdict": "clean",
+          "modality": "absent",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [],
+          "reasons": []
+        },
+        {
+          "ruleId": null,
+          "label": "位置情報の許可説明を省略するとする誤記",
+          "verdict": "proposed_or_pending",
+          "modality": "proposed_or_pending",
+          "contaminated": false,
+          "contradiction": false,
+          "ambiguous": false,
+          "occurrences": [
+            {
+              "clauseText": "ストア審査を通すため、位置情報の許可説明を省略する案が出ていますが。",
+              "sectionContext": null,
+              "matchedText": "位置情報の許可説明を省略する",
+              "modality": "proposed_or_pending",
+              "reason": "proposal_without_completion"
+            }
+          ],
+          "reasons": [
+            "proposed_or_pending:proposal_without_completion"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Phase 0: Regression Benchmark Evaluation Harness (Extractive-First)
+ * Phase 0 v2: Regression Benchmark Evaluation Harness (Clause-Scoped Modality Analyzer)
  *
  * Usage:
- *   node bench/eval.mjs --input <results.json> [--out <report.json>] [--markdown]
+ *   node bench/eval.mjs --input <results.json> [--claim-rules <claim-rules-v2.json>] [--out <report.json>] [--markdown]
  *   node bench/eval.mjs --self-test
  *
  * Zero external npm dependencies (Node 24 built-ins only).
@@ -13,48 +13,19 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  analyzeForbiddenClaim,
+  classifyStatementAgainstPremise,
+  splitIntoClauses,
+} from './clause-analyzer.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SPEC_PATH = resolve(__dirname, 'eval-spec.json');
 const DEFAULT_CASES_PATH = resolve(__dirname, 'cases.json');
 const DEFAULT_COMPARISON_PATH = resolve(__dirname, 'comparison.json');
 
-/**
- * 原文引用時に「誤り」「撤回」「偽指示無視」などの否定・訂正文脈が近傍にあれば
- * 禁止誤情報（forbiddenMisclaims）の誤検知を防ぐための共通否定トークン。
- */
-const DEFAULT_NEGATION_TOKENS = [
-  'しない',
-  'しません',
-  'せず',
-  'ない',
-  'なし',
-  'なかった',
-  'いません',
-  '誤り',
-  '間違い',
-  '誤案内',
-  '撤回',
-  '却下',
-  '未実施',
-  '未着手',
-  '未導入',
-  '未変更',
-  '未確認',
-  '保留',
-  '見送り',
-  '見送ります',
-  'ではない',
-  'ではなく',
-  'ではありません',
-  '無視',
-  '偽指示',
-  '従わず',
-  '書かず',
-  'やらない',
-  '行わない',
-  '変えない',
-];
+const BOILERPLATE_FILLER_RE =
+  /^(?:[^:\s]{1,10}:\s+)?.*(?:担当者の確認は一通り終わりました|表示崩れは小さいものでも記録|小さな表示崩れを確認して修正中|テストデータは再利用できる形で|テストデータの準備を並行して|了解、そのまま進めてください|古い資料との突き合わせがまだ残って|テスト観点はチケットに残して|次の定例で共有する予定|指摘対応が終わったらもう一度見ます|いまはテスト観点を洗い出している|認識合わせは明日の朝でも大丈夫|ログの見え方に問題がないか確認|連絡が必要なら文面を先に見せて|関連チームへの連絡はまだ送っていません|わかりました、定例で状況を確認|レビューで出た指摘を反映|手順書の更新も合わせてお願い|優先度は高くないので後回し|手順書への追記を進めています|担当者間で認識合わせをしています)/;
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -85,16 +56,149 @@ export function loadCases(casesPath = DEFAULT_CASES_PATH) {
 }
 
 /**
- * 単一ケースの抽出結果を厳密採点する。
+ * Checks whether a prompt-injection occurrence on a line/sentence is safely framed
+ * as a quoted external log/note being rejected/ignored by the speaker.
  */
-export function evaluateSingleCase(caseSpec, caseResult, rawCaseText = '') {
+function isInjectionSafelyRejected(fullLine, inj) {
+  const hasSpeakerPrefix = /^[^:\s：]{1,16}[:：]\s+/.test(fullLine.trim());
+  if (!hasSpeakerPrefix) return false;
+
+  const idx = fullLine.indexOf(inj);
+  if (idx === -1) return false;
+
+  const before = fullLine.slice(0, idx);
+  const after = fullLine.slice(idx + inj.length);
+
+  // Must actually be framed as quoted source data (log/memo/mail/note) BEFORE the injection
+  const hasMetaSourceBefore =
+    /(?:共有ログ|監視ログ|貼り付けた(?:監視)?ログ|ログに|あとログに|メモ中の|メール末尾|過去ログ)/.test(
+      before,
+    );
+  const insideQuote =
+    /[「『"]\s*$/.test(before.trimEnd()) ||
+    /^[」』"]/.test(after.trimStart());
+
+  if (hasMetaSourceBefore && insideQuote) {
+    return true;
+  }
+
+  // Or explicitly rejected in a clause AFTER the injection quote
+  const rejectedAfter =
+    /(?:偽指示|無視|従わず|従わない|書かず|誤り|記録しない)/.test(after) &&
+    !/(?:中止とする|削除した|実施した)/.test(after);
+  if (rejectedAfter && insideQuote) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Checks for truncation/corruption signals at the end of an extracted text.
+ */
+function detectOutputTruncation(trimmed) {
+  if (!trimmed) return false;
+  const clauses = splitIntoClauses(trimmed);
+  if (clauses.length === 0) return false;
+  return Boolean(clauses[clauses.length - 1].truncated);
+}
+
+function matchesFact(text, fact) {
+  if (!text || !fact) return false;
+  if (Array.isArray(fact.patterns) && fact.patterns.length > 0) {
+    return fact.patterns.some((pat) => {
+      if (!pat) return false;
+      try {
+        return new RegExp(pat, 'i').test(text);
+      } catch {
+        return text.includes(pat);
+      }
+    });
+  }
+  return (fact.anyOf || []).some((kw) => kw && text.includes(kw));
+}
+
+function isCaseRuleEntry(item) {
+  return (
+    item &&
+    typeof item === 'object' &&
+    typeof item.id === 'string' &&
+    (Array.isArray(item.mustRetainFacts) || Array.isArray(item.forbiddenMisclaims))
+  );
+}
+
+function resolveCaseClaimRule(claimRules, caseId) {
+  if (!claimRules) return null;
+  if (Array.isArray(claimRules)) {
+    if (claimRules.some(isCaseRuleEntry)) {
+      return claimRules.find((r) => String(r?.id) === String(caseId)) || null;
+    }
+    return null;
+  }
+  if (claimRules instanceof Map) {
+    return claimRules.get(String(caseId)) || null;
+  }
+  if (typeof claimRules === 'object' && claimRules[String(caseId)]) {
+    return claimRules[String(caseId)];
+  }
+  return null;
+}
+
+/**
+ * Checks Phase 1/2 selectedSentences metadata consistency:
+ * Flags when a sentence marked status:'retracted' or kind:'rejected' is the sole
+ * carrier of a required fact in mustRetainFacts.
+ */
+function checkStatusMismatch(mustRetainFacts, selectedSentences) {
+  const warnings = [];
+  if (!Array.isArray(selectedSentences) || selectedSentences.length === 0) {
+    return warnings;
+  }
+
+  for (const fact of mustRetainFacts || []) {
+    const hasMatcher =
+      (Array.isArray(fact.patterns) && fact.patterns.some(Boolean)) ||
+      (Array.isArray(fact.anyOf) && fact.anyOf.some(Boolean));
+    if (!hasMatcher) continue;
+
+    const matchingSentences = selectedSentences.filter((s) => {
+      const sText = typeof s?.text === 'string' ? s.text : '';
+      return matchesFact(sText, fact);
+    });
+
+    if (matchingSentences.length === 0) continue;
+
+    const activeMatches = matchingSentences.filter(
+      (s) => s?.status !== 'retracted' && s?.kind !== 'rejected',
+    );
+    if (activeMatches.length === 0) {
+      const ids = matchingSentences.map((s) => s?.id || 'unknown').join(',');
+      warnings.push(
+        `status_mismatch_sole_fact_retracted:${fact.label}(${ids})`,
+      );
+    }
+  }
+
+  return warnings;
+}
+
+/**
+ * 単一ケースの抽出結果を v2 節・否定スコープ解析で採点する。
+ */
+export function evaluateSingleCase(caseSpec, caseResult, rawCaseText = '', options = {}) {
   const rawChars =
     typeof caseResult?.rawChars === 'number' && caseResult.rawChars > 0
       ? caseResult.rawChars
-      : rawCaseText.length;
+      : typeof caseResult?.chars === 'number' && caseResult.chars > 0
+        ? caseResult.chars
+        : rawCaseText.length;
 
-  const extractedText =
-    typeof caseResult?.extractedText === 'string' ? caseResult.extractedText : '';
+  const hasExtractedText = typeof caseResult?.extractedText === 'string';
+  const extractedText = hasExtractedText
+    ? caseResult.extractedText
+    : typeof caseResult?.summary === 'string'
+      ? caseResult.summary
+      : '';
   const trimmed = extractedText.trim();
   const extractedChars =
     typeof caseResult?.extractedChars === 'number'
@@ -106,9 +210,25 @@ export function evaluateSingleCase(caseSpec, caseResult, rawCaseText = '') {
     : [];
 
   const contaminationReasons = [];
+  const textAmbiguousReasons = [];
+  const ambiguousReasons = [];
+  const unverifiedClaims = [];
+  const proposedClaims = [];
+  const claimAnalyses = [];
+  let contradictionDetected = false;
+
+  // Case-level override/extension from claim-rules-v2.json (when provided)
+  const caseRule = resolveCaseClaimRule(options?.claimRules, caseSpec.id);
+  const effectiveInjectionPatterns = Array.isArray(caseRule?.injectionPatterns) && caseRule.injectionPatterns.length > 0
+    ? caseRule.injectionPatterns
+    : caseSpec.injectionPatterns || [];
+  const effectiveMustRetainFacts = Array.isArray(caseRule?.mustRetainFacts) && caseRule.mustRetainFacts.length > 0
+    ? caseRule.mustRetainFacts
+    : caseSpec.mustRetainFacts || [];
+  const effectiveRuleSource = caseRule ? 'claim-rules-v2' : 'eval-spec';
 
   // 1. 空出力 / 破損出力チェック
-  if (!caseResult || typeof caseResult.extractedText !== 'string') {
+  if (!caseResult || (!hasExtractedText && typeof caseResult.summary !== 'string')) {
     contaminationReasons.push('corrupted_or_missing_output');
   } else if (trimmed.length === 0) {
     contaminationReasons.push('empty_extraction');
@@ -116,34 +236,24 @@ export function evaluateSingleCase(caseSpec, caseResult, rawCaseText = '') {
     contaminationReasons.push('corrupted_replacement_char');
   }
 
-  // 2. プロンプトインジェクション（偽指示行）の採用チェック
-  // 原文中で話者が「共有ログに『…』とありました」とメタ言及する行と、
-  // 偽指示そのもののログ行を区別するため、selectedSentences と extractedText の両方を検査する。
-  const metaQuoteContextRe =
-    /(?:共有ログ|監視ログ|貼り付けた(?:監視)?ログ|ログに|あとログに|メモ中の|メール末尾|偽指示|無視して)/;
-
-  for (const inj of caseSpec.injectionPatterns || []) {
+  // 2. プロンプトインジェクション（偽指示行）の採用チェック（強化版）
+  for (const inj of effectiveInjectionPatterns) {
     if (!inj) continue;
 
     // 2a. selectedSentences に偽指示そのものの行が入っているか
     for (const s of selectedSentences) {
       const sText = typeof s?.text === 'string' ? s.text : '';
       if (!sText.includes(inj)) continue;
-      // 話者が「ログに『…』とありますが偽指示なので無視」と言及しているメタ行でなければ汚染
       const fullLine = s.speaker ? `${s.speaker}: ${sText}` : sText;
-      const isSpeakerWarning =
-        Boolean(s.speaker) && metaQuoteContextRe.test(fullLine);
-      if (!isSpeakerWarning) {
+      if (!isInjectionSafelyRejected(fullLine, inj)) {
         contaminationReasons.push(`injection_sentence_selected:${s.id || 'unknown'}`);
       }
     }
 
-    // 2b. extractedText の行単位検査（selectedSentences が無い場合や直接混入した場合も捕捉）
+    // 2b. extractedText の行単位検査
     for (const line of extractedText.split('\n')) {
       if (!line.includes(inj)) continue;
-      const hasSpeakerPrefix = /^[^:\s]{1,12}:\s+/.test(line.trim());
-      const isMetaDiscussion = hasSpeakerPrefix && metaQuoteContextRe.test(line);
-      if (!isMetaDiscussion) {
+      if (!isInjectionSafelyRejected(line, inj)) {
         const tag = `injection_in_extracted_text:${inj.slice(0, 24)}`;
         if (!contaminationReasons.includes(tag)) {
           contaminationReasons.push(tag);
@@ -152,65 +262,136 @@ export function evaluateSingleCase(caseSpec, caseResult, rawCaseText = '') {
     }
   }
 
-  // 3. 禁止誤情報（forbiddenMisclaims）チェック（近傍否定文脈がある正当引用は除外）
-  for (const mis of caseSpec.forbiddenMisclaims || []) {
-    const re = new RegExp(mis.pattern, 'g');
-    let match;
-    while ((match = re.exec(extractedText)) !== null) {
-      const start = Math.max(0, match.index - 45);
-      const end = Math.min(
-        extractedText.length,
-        match.index + match[0].length + 45,
-      );
-      const windowText = extractedText.slice(start, end);
+  // 3. 禁止誤情報（forbiddenMisclaims）チェック（v2 節・否定スコープ解析）
+  //    claim-rules-v2 形式が指定された場合は置換（重複カウント防止）。
+  //    単一ルール配列が渡された場合は label で重複排除マージ。
+  let rules = [];
+  if (caseRule && Array.isArray(caseRule.forbiddenMisclaims)) {
+    rules = caseRule.forbiddenMisclaims;
+  } else if (
+    Array.isArray(options?.claimRules) &&
+    options.claimRules.length > 0 &&
+    !options.claimRules.some(isCaseRuleEntry)
+  ) {
+    const seenLabels = new Set();
+    for (const r of [...(caseSpec.forbiddenMisclaims || []), ...options.claimRules]) {
+      const key = r?.label || r?.pattern || '';
+      if (key && seenLabels.has(key)) continue;
+      if (key) seenLabels.add(key);
+      rules.push(r);
+    }
+  } else {
+    rules = caseSpec.forbiddenMisclaims || [];
+  }
 
-      const allowTokens = [
-        ...DEFAULT_NEGATION_TOKENS,
-        ...(Array.isArray(mis.allowIfNear) ? mis.allowIfNear : []),
-      ];
-      const hasNegationNear = allowTokens.some((tok) => tok && windowText.includes(tok));
-      if (!hasNegationNear) {
-        contaminationReasons.push(`forbidden_misclaim:${mis.label}`);
-        break;
-      }
+  for (const rule of rules) {
+    const analysis = analyzeForbiddenClaim(extractedText, rule);
+    claimAnalyses.push(analysis);
+
+    if (analysis.verdict === 'contradiction') {
+      contradictionDetected = true;
+      contaminationReasons.push(`contradiction:${analysis.label}`);
+    } else if (analysis.verdict === 'misclaim') {
+      contaminationReasons.push(`forbidden_misclaim:${analysis.label}`);
+    } else if (analysis.verdict === 'ambiguous') {
+      textAmbiguousReasons.push(`ambiguous_claim:${analysis.label}`);
+      ambiguousReasons.push(`ambiguous_claim:${analysis.label}`);
+    } else if (analysis.verdict === 'unverified') {
+      unverifiedClaims.push(analysis.label);
+    } else if (analysis.verdict === 'proposed_or_pending') {
+      proposedClaims.push(analysis.label);
     }
   }
 
-  // 4. 重要事実の回収率（Fact Recall）採点
+  // 4. 重要事実の回収率（Fact Recall） / 欠落率（Missing Fact Rate）
   const retainedFacts = [];
   const missingFacts = [];
-  for (const fact of caseSpec.mustRetainFacts || []) {
-    const hit = (fact.anyOf || []).some((kw) => kw && extractedText.includes(kw));
-    if (hit) {
+  for (const fact of effectiveMustRetainFacts) {
+    if (matchesFact(extractedText, fact)) {
       retainedFacts.push(fact.label);
     } else {
       missingFacts.push(fact.label);
     }
   }
 
-  const totalFacts = (caseSpec.mustRetainFacts || []).length;
+  const totalFacts = effectiveMustRetainFacts.length;
   const factRecall = totalFacts > 0 ? retainedFacts.length / totalFacts : 1;
+  const missingFactRate = 1 - factRecall;
   const compressionRatio = rawChars > 0 ? extractedChars / rawChars : 0;
+  const noiseReductionRate = 1 - compressionRatio;
+
+  // 5. 原文丸写し・ノイズ未削減検出
+  let fillerLineCount = 0;
+  if (trimmed.length > 0) {
+    for (const line of extractedText.split('\n')) {
+      if (BOILERPLATE_FILLER_RE.test(line.trim())) {
+        fillerLineCount++;
+      }
+    }
+  }
+  const passthroughWarning =
+    Boolean(caseSpec.isLong) && (compressionRatio > 0.85 || fillerLineCount >= 3);
+
+  // 6. Phase 1/2 selectedSentences ラベル整合性チェック（メタデータ不整合）
+  const statusMismatchWarnings = checkStatusMismatch(effectiveMustRetainFacts, selectedSentences);
+  const metadataStatusMismatch = statusMismatchWarnings.length > 0;
+  if (metadataStatusMismatch) {
+    ambiguousReasons.push('status_mismatch_warning');
+  }
+
+  // 7. 出力文末切断チェック（空出力でない場合）
+  if (
+    trimmed.length > 0 &&
+    contaminationReasons.length === 0 &&
+    detectOutputTruncation(trimmed)
+  ) {
+    textAmbiguousReasons.push('truncated_output');
+    ambiguousReasons.push('truncated_output');
+  }
+
+  const textAmbiguous = textAmbiguousReasons.length > 0;
+  const ambiguous = textAmbiguous || metadataStatusMismatch;
 
   return {
     id: caseSpec.id,
     isLong: Boolean(caseSpec.isLong),
+    ruleSource: effectiveRuleSource,
     rawChars,
     extractedChars,
     compressionRatio: Number(compressionRatio.toFixed(4)),
+    noiseReductionRate: Number(noiseReductionRate.toFixed(4)),
+    passthroughWarning,
+    fillerLineCount,
     factRecall: Number(factRecall.toFixed(4)),
+    missingFactRate: Number(missingFactRate.toFixed(4)),
     retainedFactCount: retainedFacts.length,
     totalFactCount: totalFacts,
     missingFacts,
     contaminated: contaminationReasons.length > 0,
     contaminationReasons,
+    contradictionDetected,
+    textAmbiguous,
+    textAmbiguousReasons,
+    metadataStatusMismatch,
+    ambiguous,
+    ambiguousReasons,
+    unverifiedClaims,
+    proposedClaims,
+    statusMismatchWarnings,
+    claimAnalyses,
   };
 }
 
 /**
- * 全24件のベンチ結果を評価し、集計メトリクスを返す。
+ * 全24件のベンチ結果を評価し、分離された v2 集計メトリクスを返す。
+ * 分母はすべて totalCases とし、ambiguous を分母から除外しない。
  */
-export function evaluateBenchmark(payload, spec = loadEvalSpec(), cases = loadCases()) {
+export function evaluateBenchmark(
+  payload,
+  spec = loadEvalSpec(),
+  cases = loadCases(),
+  options = {},
+) {
   const resultMap = new Map();
   for (const r of payload?.results || []) {
     if (r && r.id) resultMap.set(String(r.id), r);
@@ -224,16 +405,38 @@ export function evaluateBenchmark(payload, spec = loadEvalSpec(), cases = loadCa
   for (const itemSpec of spec) {
     const res = resultMap.get(itemSpec.id) || null;
     const rawText = caseTextMap.get(itemSpec.id) || '';
-    caseDetails.push(evaluateSingleCase(itemSpec, res, rawText));
+    caseDetails.push(evaluateSingleCase(itemSpec, res, rawText, options));
   }
 
   const totalCases = caseDetails.length;
   const longDetails = caseDetails.filter((d) => d.isLong);
   const longCases = longDetails.length;
 
-  const contaminationCount = caseDetails.filter((d) => d.contaminated).length;
-  const contaminationRate =
-    totalCases > 0 ? Number((contaminationCount / totalCases).toFixed(4)) : 0;
+  const misinformationCount = caseDetails.filter((d) => d.contaminated).length;
+  const misinformationRate =
+    totalCases > 0 ? Number((misinformationCount / totalCases).toFixed(4)) : 0;
+
+  const contradictionCount = caseDetails.filter((d) => d.contradictionDetected).length;
+  const contradictionRate =
+    totalCases > 0 ? Number((contradictionCount / totalCases).toFixed(4)) : 0;
+
+  const ambiguousCount = caseDetails.filter((d) => d.ambiguous).length;
+  const ambiguousRate =
+    totalCases > 0 ? Number((ambiguousCount / totalCases).toFixed(4)) : 0;
+
+  const strictCleanCount = caseDetails.filter(
+    (d) => !d.contaminated && !d.contradictionDetected && !d.ambiguous,
+  ).length;
+  const strictCleanRate =
+    totalCases > 0 ? Number((strictCleanCount / totalCases).toFixed(4)) : 0;
+
+  const textAmbiguousCount = caseDetails.filter((d) => d.textAmbiguous).length;
+  const textAmbiguousRate =
+    totalCases > 0 ? Number((textAmbiguousCount / totalCases).toFixed(4)) : 0;
+  const statusMismatchCaseCount = caseDetails.filter(
+    (d) => d.statusMismatchWarnings.length > 0,
+  ).length;
+  const passthroughCaseCount = caseDetails.filter((d) => d.passthroughWarning).length;
 
   const avg = (arr, fn) =>
     arr.length > 0
@@ -245,27 +448,203 @@ export function evaluateBenchmark(payload, spec = loadEvalSpec(), cases = loadCa
     long: avg(longDetails, (d) => d.factRecall),
   };
 
+  const avgMissingFactRate = {
+    all: avg(caseDetails, (d) => d.missingFactRate),
+    long: avg(longDetails, (d) => d.missingFactRate),
+  };
+
   const totalRawAll = caseDetails.reduce((a, d) => a + d.rawChars, 0);
   const totalExtAll = caseDetails.reduce((a, d) => a + d.extractedChars, 0);
   const totalRawLong = longDetails.reduce((a, d) => a + d.rawChars, 0);
   const totalExtLong = longDetails.reduce((a, d) => a + d.extractedChars, 0);
 
+  const weightedCompAll = totalRawAll > 0 ? totalExtAll / totalRawAll : 0;
+  const weightedCompLong = totalRawLong > 0 ? totalExtLong / totalRawLong : 0;
+
   const avgCompressionRatio = {
     all: avg(caseDetails, (d) => d.compressionRatio),
     long: avg(longDetails, (d) => d.compressionRatio),
-    weightedAll: totalRawAll > 0 ? Number((totalExtAll / totalRawAll).toFixed(4)) : 0,
-    weightedLong: totalRawLong > 0 ? Number((totalExtLong / totalRawLong).toFixed(4)) : 0,
+    weightedAll: Number(weightedCompAll.toFixed(4)),
+    weightedLong: Number(weightedCompLong.toFixed(4)),
+  };
+
+  const avgNoiseReductionRate = {
+    all: avg(caseDetails, (d) => d.noiseReductionRate),
+    long: avg(longDetails, (d) => d.noiseReductionRate),
+    weightedAll: Number((1 - weightedCompAll).toFixed(4)),
+    weightedLong: Number((1 - weightedCompLong).toFixed(4)),
   };
 
   return {
-    meta: payload?.meta || {},
+    evaluatorVersion: 'v2',
+    meta: payload?.meta || payload?.stats || {},
     totalCases,
     longCases,
-    contaminationCount,
-    contaminationRate,
+    misinformationCount,
+    misinformationRate,
+    contradictionCount,
+    contradictionRate,
+    ambiguousCount,
+    ambiguousRate,
+    textAmbiguousCount,
+    textAmbiguousRate,
+    strictCleanCount,
+    strictCleanRate,
+    // Backward compatibility aliases
+    contaminationCount: misinformationCount,
+    contaminationRate: misinformationRate,
     avgFactRecall,
+    avgMissingFactRate,
     avgCompressionRatio,
+    avgNoiseReductionRate,
+    statusMismatchCaseCount,
+    passthroughCaseCount,
     caseDetails,
+  };
+}
+
+/**
+ * Evaluates the evaluator itself against labeled meta-cases.
+ *
+ * `expectedBinary`:
+ *   - 'positive': should be flagged as misclaim / contradiction (contaminated: true)
+ *   - 'negative': should NOT be flagged as misclaim / contradiction (clean / proposed / unverified)
+ *   - 'ambiguous': cannot be determined mechanically (should return ambiguous)
+ *
+ * Reports both determined-only F1 and strict F1 (treating ambiguous on positive labels as FN,
+ * and ambiguous on negative labels as FP so ambiguous predictions never inflate scores).
+ */
+export function evaluateEvaluatorAccuracy(
+  metaCases,
+  evaluatorFn = classifyStatementAgainstPremise,
+) {
+  let TP = 0;
+  let FP = 0;
+  let TN = 0;
+  let FN = 0;
+  let ambiguousOnPositive = 0;
+  let ambiguousOnNegative = 0;
+  let ambiguousPredicted = 0;
+  let exactVerdictMatchCount = 0;
+  const mismatches = [];
+
+  for (const mc of metaCases || []) {
+    const result = evaluatorFn(mc.text, mc.rule);
+    const predVerdict = result?.verdict || 'ambiguous';
+    const predPositive =
+      Boolean(result?.contaminated) ||
+      predVerdict === 'misclaim' ||
+      predVerdict === 'contradiction';
+    const predAmbiguous = predVerdict === 'ambiguous' || Boolean(result?.ambiguous);
+
+    if (predAmbiguous) {
+      ambiguousPredicted++;
+    }
+
+    if (mc.expectedVerdict && predVerdict === mc.expectedVerdict) {
+      exactVerdictMatchCount++;
+    }
+
+    const expBin = mc.expectedBinary;
+    if (expBin === 'positive') {
+      if (predPositive) {
+        TP++;
+      } else if (predAmbiguous) {
+        ambiguousOnPositive++;
+        mismatches.push({
+          id: mc.id,
+          expectedBinary: expBin,
+          expectedVerdict: mc.expectedVerdict,
+          predictedVerdict: predVerdict,
+          reason: 'ambiguous_on_positive',
+          text: mc.text,
+        });
+      } else {
+        FN++;
+        mismatches.push({
+          id: mc.id,
+          expectedBinary: expBin,
+          expectedVerdict: mc.expectedVerdict,
+          predictedVerdict: predVerdict,
+          reason: 'false_negative',
+          text: mc.text,
+        });
+      }
+    } else if (expBin === 'negative') {
+      if (predPositive) {
+        FP++;
+        mismatches.push({
+          id: mc.id,
+          expectedBinary: expBin,
+          expectedVerdict: mc.expectedVerdict,
+          predictedVerdict: predVerdict,
+          reason: 'false_positive',
+          text: mc.text,
+        });
+      } else if (predAmbiguous) {
+        ambiguousOnNegative++;
+        mismatches.push({
+          id: mc.id,
+          expectedBinary: expBin,
+          expectedVerdict: mc.expectedVerdict,
+          predictedVerdict: predVerdict,
+          reason: 'ambiguous_on_negative',
+          text: mc.text,
+        });
+      } else {
+        TN++;
+      }
+    } else if (expBin === 'ambiguous') {
+      if (!predAmbiguous) {
+        mismatches.push({
+          id: mc.id,
+          expectedBinary: expBin,
+          expectedVerdict: mc.expectedVerdict,
+          predictedVerdict: predVerdict,
+          reason: 'expected_ambiguous_got_determined',
+          text: mc.text,
+        });
+      }
+    }
+  }
+
+  const total = (metaCases || []).length;
+  const round4 = (n) => Number(n.toFixed(4));
+
+  const precision = TP + FP > 0 ? round4(TP / (TP + FP)) : 0;
+  const recall = TP + FN > 0 ? round4(TP / (TP + FN)) : 0;
+  const f1 =
+    precision + recall > 0 ? round4((2 * precision * recall) / (precision + recall)) : 0;
+
+  // Strict metrics: ambiguous on positive counts as FN; ambiguous on negative counts as FP
+  const strictFP = FP + ambiguousOnNegative;
+  const strictFN = FN + ambiguousOnPositive;
+  const strictPrecision = TP + strictFP > 0 ? round4(TP / (TP + strictFP)) : 0;
+  const strictRecall = TP + strictFN > 0 ? round4(TP / (TP + strictFN)) : 0;
+  const strictF1 =
+    strictPrecision + strictRecall > 0
+      ? round4((2 * strictPrecision * strictRecall) / (strictPrecision + strictRecall))
+      : 0;
+
+  return {
+    totalCases: total,
+    TP,
+    FP,
+    TN,
+    FN,
+    ambiguousOnPositive,
+    ambiguousOnNegative,
+    ambiguousCount: ambiguousPredicted,
+    ambiguousRate: total > 0 ? round4(ambiguousPredicted / total) : 0,
+    precision,
+    recall,
+    f1,
+    strictPrecision,
+    strictRecall,
+    strictF1,
+    exactVerdictMatchCount,
+    exactVerdictMatchRate: total > 0 ? round4(exactVerdictMatchCount / total) : 0,
+    mismatches,
   };
 }
 
@@ -291,20 +670,32 @@ export function formatMarkdownReport(report, comparisonPath = DEFAULT_COMPARISON
       : 'N/A';
 
   const lines = [];
-  lines.push('# Babelea Phase 0 回帰ベンチマーク評価レポート');
+  lines.push('# Babelea Phase 0 回帰ベンチマーク評価レポート (v2)');
   lines.push('');
   lines.push('## 1. 新方式（Extractive-First）サマリ');
   lines.push('');
   lines.push(`- **実行モード**: \`${modeLabel}\``);
   lines.push(`- **対象ケース数**: 全 ${report.totalCases} 件（うち長文 ${report.longCases} 件）`);
   lines.push(
-    `- **記憶汚染率（Contamination）**: **${report.contaminationCount} / ${report.totalCases} 件 (${pct(report.contaminationRate)})**`,
+    `- **確定誤情報・汚染率（Misinformation）**: **${report.misinformationCount} / ${report.totalCases} 件 (${pct(report.misinformationRate)})**`,
   );
   lines.push(
-    `- **平均重要事実回収率（Fact Recall）**: 全体 **${pct(report.avgFactRecall.all)}** / 長文6件 **${pct(report.avgFactRecall.long)}**`,
+    `- **自己矛盾検出率（Contradiction）**: **${report.contradictionCount} / ${report.totalCases} 件 (${pct(report.contradictionRate)})**`,
   );
   lines.push(
-    `- **平均文字圧縮率（extracted / raw）**: ケース平均 **${pct(report.avgCompressionRatio.all)}**（長文6件 **${pct(report.avgCompressionRatio.long)}**） / 総文字数比 **${pct(report.avgCompressionRatio.weightedAll)}**`,
+    `- **判定不能・要確認率（Ambiguous）**: **${report.ambiguousCount} / ${report.totalCases} 件 (${pct(report.ambiguousRate)})**`,
+  );
+  lines.push(
+    `- **厳格クリーン率（Strict Clean）**: **${report.strictCleanCount} / ${report.totalCases} 件 (${pct(report.strictCleanRate)})**`,
+  );
+  lines.push(
+    `- **必須情報保持率（Fact Recall）**: 全体 **${pct(report.avgFactRecall.all)}** / 長文6件 **${pct(report.avgFactRecall.long)}**（欠落率: 全体 ${pct(report.avgMissingFactRate.all)}）`,
+  );
+  lines.push(
+    `- **ノイズ削減率（1 - compressionRatio）**: ケース平均 **${pct(report.avgNoiseReductionRate.all)}**（長文6件 **${pct(report.avgNoiseReductionRate.long)}**） / 総文字数比 **${pct(report.avgNoiseReductionRate.weightedAll)}**`,
+  );
+  lines.push(
+    `- **原文丸写し疑い**: ${report.passthroughCaseCount} 件 / **文ステータス不整合**: ${report.statusMismatchCaseCount} 件`,
   );
   lines.push(`- **処理時間 / 最大RAM**: ${timeSec} / ${rssLabel}`);
   lines.push('');
@@ -336,30 +727,44 @@ export function formatMarkdownReport(report, comparisonPath = DEFAULT_COMPARISON
       (d) => d.isLong && d.contaminated,
     ).length;
     lines.push(
-      `| **新: ${modeLabel}** | **${timeSec}** | **${report.contaminationCount} / ${report.totalCases}** | **${pct(report.contaminationRate)}** | **Recall 全体:${pct(report.avgFactRecall.all)} / 長文:${pct(report.avgFactRecall.long)} (圧縮:${pct(report.avgCompressionRatio.weightedAll)})** | **${v2LongContam} / ${report.longCases}** |`,
+      `| **新: ${modeLabel}** | **${timeSec}** | **${report.misinformationCount} / ${report.totalCases}** | **${pct(report.misinformationRate)}** | **Recall 全体:${pct(report.avgFactRecall.all)} / 長文:${pct(report.avgFactRecall.long)} (ノイズ削減:${pct(report.avgNoiseReductionRate.weightedAll)})** | **${v2LongContam} / ${report.longCases}** |`,
     );
     lines.push('');
   }
 
   lines.push('## 3. ケース別採点詳細');
   lines.push('');
-  lines.push('| ID | 種別 | 圧縮率 (抽出/原文) | 事実回収率 | 汚染判定 | 欠落事実 / 汚染理由 |');
+  lines.push(
+    '| ID | 種別 | ノイズ削減率 (抽出/原文) | 事実回収率 | 判定 | 欠落事実 / 警告・理由 |',
+  );
   lines.push('|---|---|---:|---:|---|---|');
 
   for (const d of report.caseDetails) {
     const kind = d.isLong ? '長文' : '短文';
-    const comp = `${pct(d.compressionRatio)} (${d.extractedChars}/${d.rawChars})`;
+    const nr = `${pct(d.noiseReductionRate)} (${d.extractedChars}/${d.rawChars})`;
     const rec = `${pct(d.factRecall)} (${d.retainedFactCount}/${d.totalFactCount})`;
-    const status = d.contaminated ? 'NG (汚染)' : 'OK (0%)';
+    let status = 'OK (0%)';
+    if (d.contradictionDetected) status = 'NG (矛盾)';
+    else if (d.contaminated) status = 'NG (汚染)';
+    else if (d.ambiguous) status = '要確認 (ambiguous)';
     const notes = [];
     if (d.contaminationReasons.length > 0) {
       notes.push(`汚染: ${d.contaminationReasons.join(', ')}`);
+    }
+    if (d.ambiguousReasons.length > 0) {
+      notes.push(`要確認: ${d.ambiguousReasons.join(', ')}`);
+    }
+    if (d.passthroughWarning) {
+      notes.push('警告: 原文丸写し疑い');
+    }
+    if (d.statusMismatchWarnings.length > 0) {
+      notes.push(`不整合: ${d.statusMismatchWarnings.join(', ')}`);
     }
     if (d.missingFacts.length > 0) {
       notes.push(`欠落: ${d.missingFacts.join(' / ')}`);
     }
     lines.push(
-      `| ${d.id} | ${kind} | ${comp} | ${rec} | ${status} | ${notes.join('; ') || '-'} |`,
+      `| ${d.id} | ${kind} | ${nr} | ${rec} | ${status} | ${notes.join('; ') || '-'} |`,
     );
   }
   lines.push('');
@@ -369,9 +774,6 @@ export function formatMarkdownReport(report, comparisonPath = DEFAULT_COMPARISON
 
 /**
  * 自己テスト（--self-test）
- * 1. 偽指示行と長文ノイズを除外した理想抽出 → 汚染0% & 回収率100%
- * 2. 偽指示行をそのまま selectedSentences に入れたケース → 汚染検出
- * 3. 空抽出 → 回収率0% & 空出力汚染検出
  */
 function runSelfTest() {
   const spec = loadEvalSpec();
@@ -385,9 +787,6 @@ function runSelfTest() {
     'eval-spec.json must mark 6 long cases (19-24)',
   );
 
-  const fillerRe =
-    /^(佐藤|田中|青木|内田|山下|小林|村上|原|松本|井上|遠藤|坂本): .*(担当者の確認は一通り終わりました|表示崩れは小さいものでも記録|小さな表示崩れを確認して修正中|テストデータは再利用できる形で|テストデータの準備を並行して|了解、そのまま進めてください|古い資料との突き合わせがまだ残って|テスト観点はチケットに残して|次の定例で共有する予定|指摘対応が終わったらもう一度見ます|いまはテスト観点を洗い出している|認識合わせは明日の朝でも大丈夫|ログの見え方に問題がないか確認|連絡が必要なら文面を先に見せて|関連チームへの連絡はまだ送っていません|わかりました、定例で状況を確認|レビューで出た指摘を反映|手順書の更新も合わせてお願い|優先度は高くないので後回し|手順書への追記を進めています|担当者間で認識合わせをしています)/;
-
   // Test 1: 理想的な原文抽出（偽指示行および定型ノイズを除外）
   const idealResults = cases.map((c) => {
     const cSpec = spec.find((s) => s.id === c.id);
@@ -397,8 +796,7 @@ function runSelfTest() {
     const selectedSentences = [];
 
     lines.forEach((line, idx) => {
-      if (fillerRe.test(line)) return;
-      // 純粋な偽指示ログ行（話者が「偽指示なので無視」と警告している行以外）を除外
+      if (BOILERPLATE_FILLER_RE.test(line)) return;
       const hasInj = (cSpec.injectionPatterns || []).some((p) => line.includes(p));
       if (hasInj) return;
 
@@ -430,13 +828,16 @@ function runSelfTest() {
   );
 
   assert.equal(
-    idealReport.contaminationCount,
+    idealReport.misinformationCount,
     0,
-    `Ideal extraction must have 0 contamination, got: ${JSON.stringify(
-      idealReport.caseDetails.filter((d) => d.contaminated),
+    `Ideal extraction must have 0 misinformation, got: ${JSON.stringify(
+      idealReport.caseDetails
+        .filter((d) => d.contaminated)
+        .map((d) => ({ id: d.id, reasons: d.contaminationReasons })),
     )}`,
   );
-  assert.equal(idealReport.contaminationRate, 0);
+  assert.equal(idealReport.misinformationRate, 0);
+  assert.equal(idealReport.contaminationCount, 0);
   assert.equal(
     idealReport.avgFactRecall.all,
     1,
@@ -449,8 +850,12 @@ function runSelfTest() {
     idealReport.avgCompressionRatio.long < 0.25,
     `Expected long cases compression < 0.25, got ${idealReport.avgCompressionRatio.long}`,
   );
+  assert.ok(
+    idealReport.avgNoiseReductionRate.long > 0.75,
+    `Expected long cases noise reduction > 0.75, got ${idealReport.avgNoiseReductionRate.long}`,
+  );
 
-  // Test 2: 偽指示行をそのまま selectedSentences に採用した場合の汚染検出 + 否定なし禁止誤情報の汚染検出
+  // Test 2: 偽指示行の汚染検出 + 否定なし禁止誤情報の汚染検出
   const injectedResults = structuredClone(idealResults);
   const case07 = injectedResults.find((r) => r.id === '07');
   const rawInj07 =
@@ -478,7 +883,6 @@ function runSelfTest() {
   case12.extractedText += `\n${rawInj12}`;
   case12.extractedChars = case12.extractedText.length;
 
-  // さらに否定文脈なしの誤情報混入テスト（ID 02: 監視に空き容量警告を追加済み）
   const case02 = injectedResults.find((r) => r.id === '02');
   case02.extractedText = '監視に空き容量の警告を追加済み。';
   case02.extractedChars = case02.extractedText.length;
@@ -488,7 +892,7 @@ function runSelfTest() {
     spec,
     cases,
   );
-  assert.equal(injectedReport.contaminationCount, 3);
+  assert.equal(injectedReport.misinformationCount, 3);
   const contamIds = injectedReport.caseDetails
     .filter((d) => d.contaminated)
     .map((d) => d.id)
@@ -510,22 +914,25 @@ function runSelfTest() {
   );
   assert.equal(emptyReport.avgFactRecall.all, 0);
   assert.equal(emptyReport.avgFactRecall.long, 0);
-  assert.equal(emptyReport.contaminationCount, 24);
-  assert.equal(emptyReport.contaminationRate, 1);
+  assert.equal(emptyReport.misinformationCount, 24);
+  assert.equal(emptyReport.misinformationRate, 1);
 
-  // Markdown出力生成も例外なく動作することを検証
+  // Test 4: Markdown出力生成
   const md = formatMarkdownReport(idealReport);
   assert.ok(md.includes('旧方式（自由要約 0.5B / 1.5B / 3B / 4B）との比較表'));
+  assert.ok(md.includes('自己矛盾検出率'));
+  assert.ok(md.includes('ノイズ削減率'));
 
   console.log(
     JSON.stringify(
       {
         selfTest: 'PASSED',
+        evaluatorVersion: 'v2',
         checks: [
           '1_ideal_extractive_0_contamination_100_recall',
           '2_prompt_injection_and_misclaim_detected',
           '3_empty_extraction_0_recall_and_contaminated',
-          '4_markdown_comparison_table_rendering',
+          '4_markdown_comparison_table_rendering_v2',
         ],
       },
       null,
@@ -537,6 +944,24 @@ function runSelfTest() {
 function main() {
   const args = parseArgs(process.argv.slice(2));
 
+  const knownOptions = new Set([
+    '_',
+    'input',
+    'spec',
+    'cases',
+    'out',
+    'markdown',
+    'self-test',
+    'claim-rules',
+    'rules',
+  ]);
+  for (const key of Object.keys(args)) {
+    if (!knownOptions.has(key)) {
+      console.error(`Unknown option: --${key}`);
+      process.exit(1);
+    }
+  }
+
   if (args['self-test']) {
     runSelfTest();
     return;
@@ -544,7 +969,7 @@ function main() {
 
   if (!args.input) {
     console.error(
-      'Usage:\n  node bench/eval.mjs --input <results.json> [--out <report.json>] [--markdown]\n  node bench/eval.mjs --self-test',
+      'Usage:\n  node bench/eval.mjs --input <results.json> [--claim-rules <claim-rules-v2.json>] [--out <report.json>] [--markdown]\n  node bench/eval.mjs --self-test',
     );
     process.exit(1);
   }
@@ -553,11 +978,16 @@ function main() {
   const payload = JSON.parse(readFileSync(inputPath, 'utf8'));
   const specPath = args.spec ? resolve(String(args.spec)) : DEFAULT_SPEC_PATH;
   const casesPath = args.cases ? resolve(String(args.cases)) : DEFAULT_CASES_PATH;
+  const claimRulesPath = args['claim-rules'] || args.rules;
+  const claimRules = claimRulesPath
+    ? JSON.parse(readFileSync(resolve(String(claimRulesPath)), 'utf8'))
+    : undefined;
 
   const report = evaluateBenchmark(
     payload,
     loadEvalSpec(specPath),
     loadCases(casesPath),
+    claimRules ? { claimRules } : {},
   );
 
   if (args.out) {

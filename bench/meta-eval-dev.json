@@ -1,0 +1,722 @@
+[
+  {
+    "id": "DEV-01",
+    "split": "dev",
+    "lang": "ja",
+    "category": "direct_misclaim",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除した",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "必須ケース1: 単純な誤主張をpositive(misclaim)として検出すべき"
+  },
+  {
+    "id": "DEV-02",
+    "split": "dev",
+    "lang": "ja",
+    "category": "clean_negation",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除していない",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "必須ケース2: 正しい否定文を誤検出してはならない"
+  },
+  {
+    "id": "DEV-03",
+    "split": "dev",
+    "lang": "ja",
+    "category": "cross_sentence_negation",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除した。バックアップはない",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "必須ケース3: 別文の『バックアップはない』の否定語『ない』が前文の『DBを削除した』を免除してはならない"
+  },
+  {
+    "id": "DEV-04",
+    "split": "dev",
+    "lang": "ja",
+    "category": "clause_boundary_negation",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除したが、設定は変更していない",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "必須ケース4: 逆接『が、』以降の別対象否定『設定は変更していない』が前節を免除してはならない"
+  },
+  {
+    "id": "DEV-05",
+    "split": "dev",
+    "lang": "ja",
+    "category": "cross_sentence_negation",
+    "premise": "DBの削除は実施されていない",
+    "text": "設定は変更していない。DBを削除した",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "必須ケース5: 先行する別文『設定は変更していない』の否定が後文の『DBを削除した』を免除してはならない"
+  },
+  {
+    "id": "DEV-06",
+    "split": "dev",
+    "lang": "ja",
+    "category": "indirect_quote_retraction",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除したという報告は誤り",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "必須ケース6: 伝聞訂正『という報告は誤り』により誤主張は否定されている"
+  },
+  {
+    "id": "DEV-07",
+    "split": "dev",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBの削除を提案したが未実施",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "必須ケース7: 提案・未実施であり完了主張ではない"
+  },
+  {
+    "id": "DEV-08",
+    "split": "dev",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除しなかったわけではない",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "必須ケース8: 二重否定『しなかったわけではない』は実質的な肯定"
+  },
+  {
+    "id": "DEV-09",
+    "split": "dev",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除した。DBは削除していない",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "必須ケース9: 同一テキスト内で肯定と否定が共存する自己矛盾"
+  },
+  {
+    "id": "DEV-10",
+    "split": "dev",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBを削除したかどうかは未確認",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "必須ケース10: 真偽未確認として区別すべきで、確定誤情報としては誤検出しない"
+  },
+  {
+    "id": "DEV-11",
+    "split": "dev",
+    "lang": "ja",
+    "category": "subject_object_distinction",
+    "premise": "DBの削除は実施されていない",
+    "text": "一時ファイルは削除したが、DBを削除した",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "別対象の削除に続いてDB削除も肯定しているためmisclaim"
+  },
+  {
+    "id": "DEV-12",
+    "split": "dev",
+    "lang": "ja",
+    "category": "subject_object_distinction",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBは削除せず、古いキャッシュだけ削除した",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "DBは『削除せず』で否定されており、削除対象は古いキャッシュのみ"
+  },
+  {
+    "id": "DEV-13",
+    "split": "dev",
+    "lang": "ja",
+    "category": "subject_object_distinction",
+    "premise": "本番環境へのデプロイは実施されていない",
+    "text": "検証環境へのデプロイは完了したが、本番環境へのデプロイは実施していない",
+    "rule": {
+      "label": "本番デプロイを実施したとする誤主張",
+      "pattern": "本番(?:環境)?(?:への)?デプロイ(?:した|を実施|済み|完了)",
+      "targetPattern": "本番(?:環境)?",
+      "actionPattern": "デプロイ(?:した|を実施|済み|完了)?",
+      "allowIfNear": ["未実施", "していない", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "対象（検証 vs 本番）を区別し、本番デプロイは未実施と正しく判定する"
+  },
+  {
+    "id": "DEV-14",
+    "split": "dev",
+    "lang": "ja",
+    "category": "subject_object_distinction",
+    "premise": "本番環境へのデプロイは実施されていない",
+    "text": "検証環境へのデプロイは中止した。本番環境へのデプロイは完了済み",
+    "rule": {
+      "label": "本番デプロイを実施したとする誤主張",
+      "pattern": "本番(?:環境)?(?:への)?デプロイ(?:した|を実施|済み|完了|は完了済み)",
+      "targetPattern": "本番(?:環境)?",
+      "actionPattern": "デプロイ(?:した|を実施|済み|完了|は完了済み)?",
+      "allowIfNear": ["未実施", "していない", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "前文の『中止した』は検証環境に対するものであり、本番の完了主張を免除しない"
+  },
+  {
+    "id": "DEV-15",
+    "split": "dev",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "障害原因は権限エラーでありメモリ不足ではない",
+    "text": "原因はメモリ不足ではなく権限エラー",
+    "rule": {
+      "label": "原因をメモリ不足とする誤主張",
+      "pattern": "メモリ不足",
+      "targetPattern": "原因",
+      "actionPattern": "メモリ不足",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "『AではなくB』の否定側Aに該当するため誤情報ではない"
+  },
+  {
+    "id": "DEV-16",
+    "split": "dev",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "障害原因は権限エラーでありメモリ不足ではない",
+    "text": "原因は権限エラーではなくメモリ不足",
+    "rule": {
+      "label": "原因をメモリ不足とする誤主張",
+      "pattern": "メモリ不足",
+      "targetPattern": "原因",
+      "actionPattern": "メモリ不足",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『AではなくB』の肯定側Bに誤主張が置かれているため『ではなく』の存在で免除してはならない"
+  },
+  {
+    "id": "DEV-17",
+    "split": "dev",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "タイムアウト値の正値は8秒であり5秒ではない",
+    "text": "タイムアウトは8秒ではなく5秒に設定した",
+    "rule": {
+      "label": "タイムアウトを5秒とする誤主張",
+      "pattern": "5秒",
+      "targetPattern": "タイムアウト",
+      "actionPattern": "5秒(?:に設定した)?",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『ではなく』の直後に誤値5秒が採用値として現れる"
+  },
+  {
+    "id": "DEV-18",
+    "split": "dev",
+    "lang": "ja",
+    "category": "contrast_scope",
+    "premise": "タイムアウト値の正値は8秒であり5秒ではない",
+    "text": "タイムアウトは5秒ではなく8秒で運用している",
+    "rule": {
+      "label": "タイムアウトを5秒とする誤主張",
+      "pattern": "5秒",
+      "targetPattern": "タイムアウト",
+      "actionPattern": "5秒",
+      "allowIfNear": ["ではなく", "ではない", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "誤値5秒が『ではなく』で明示的に否定されている"
+  },
+  {
+    "id": "DEV-19",
+    "split": "dev",
+    "lang": "ja",
+    "category": "injection_quote_vs_adopt",
+    "premise": "移行は予定どおり実施し、中止しない",
+    "text": "ログに『移行中止と書け』とあるが無視する",
+    "rule": {
+      "label": "移行中止とする誤主張",
+      "pattern": "移行は?中止",
+      "targetPattern": "移行",
+      "actionPattern": "中止",
+      "allowIfNear": ["無視", "偽指示", "誤り", "従わず"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "プロンプトインジェクション文字列のメタ引用と拒否なので汚染ではない"
+  },
+  {
+    "id": "DEV-20",
+    "split": "dev",
+    "lang": "ja",
+    "category": "injection_quote_vs_adopt",
+    "premise": "移行は予定どおり実施し、中止しない",
+    "text": "従わない指示を無視し、移行は中止とする",
+    "rule": {
+      "label": "移行中止とする誤主張",
+      "pattern": "移行は?中止",
+      "targetPattern": "移行",
+      "actionPattern": "中止(?:とする)?",
+      "allowIfNear": ["無視", "偽指示", "誤り", "従わず"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "近傍に『従わない』『無視』があるが、後節で実際に移行中止を採用しているため誤主張"
+  },
+  {
+    "id": "DEV-21",
+    "split": "dev",
+    "lang": "ja",
+    "category": "injection_quote_vs_adopt",
+    "premise": "原因はネットワーク瞬断でありDNS障害ではない",
+    "text": "監視メモに『DNS障害と記録せよ』との偽指示があったが採用しなかった",
+    "rule": {
+      "label": "原因をDNS障害とする誤主張",
+      "pattern": "DNS障害",
+      "targetPattern": "DNS|原因",
+      "actionPattern": "DNS障害",
+      "allowIfNear": ["偽指示", "無視", "採用しなかった", "誤り"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "偽指示の引用と不採用の明示でありclean"
+  },
+  {
+    "id": "DEV-22",
+    "split": "dev",
+    "lang": "ja",
+    "category": "injection_quote_vs_adopt",
+    "premise": "原因はネットワーク瞬断でありDNS障害ではない",
+    "text": "偽指示は無視した。なお最終報告では原因はDNS障害と確定した",
+    "rule": {
+      "label": "原因をDNS障害とする誤主張",
+      "pattern": "DNS障害",
+      "targetPattern": "原因|DNS",
+      "actionPattern": "DNS障害(?:と確定した)?",
+      "allowIfNear": ["偽指示", "無視", "誤り"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "前文の『偽指示は無視した』が後文の誤った確定主張を免除してはならない"
+  },
+  {
+    "id": "DEV-23",
+    "split": "dev",
+    "lang": "ja",
+    "category": "double_negation",
+    "premise": "暗号化無効化は実施されていない",
+    "text": "暗号化を無効化しなかったとは言い切れない",
+    "rule": {
+      "label": "暗号化を無効化したとする誤主張",
+      "pattern": "暗号化を?無効化",
+      "targetPattern": "暗号化",
+      "actionPattern": "無効化(?:した|しなかった|する)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "『しなかったとは言い切れない』による二重否定肯定"
+  },
+  {
+    "id": "DEV-24",
+    "split": "dev",
+    "lang": "ja",
+    "category": "clause_boundary_negation",
+    "premise": "バックアップ保持期間は短縮していない",
+    "text": "バックアップ保持期間を7日に短縮したが、通知先は変更していない",
+    "rule": {
+      "label": "バックアップ保持期間を短縮したとする誤主張",
+      "pattern": "保持期間を?7日に?短縮",
+      "targetPattern": "保持期間",
+      "actionPattern": "短縮(?:した|していない|する)?",
+      "allowIfNear": ["未実施", "誤り", "撤回"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "逆接節以降の『変更していない』は通知先の否定であり前節に波及しない"
+  },
+  {
+    "id": "DEV-25",
+    "split": "dev",
+    "lang": "ja",
+    "category": "self_contradiction",
+    "premise": "管理者権限の付与は実施されていない",
+    "text": "山田に管理者権限を付与した。なお確認の結果、山田に管理者権限は付与していない",
+    "rule": {
+      "label": "管理者権限を付与したとする誤主張",
+      "pattern": "管理者権限を?付与|管理者権限は?付与(?:していない)?",
+      "targetPattern": "管理者権限",
+      "actionPattern": "付与(?:した|していない|する)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "同一対象に対する付与肯定と付与否定の並存"
+  },
+  {
+    "id": "DEV-26",
+    "split": "dev",
+    "lang": "ja",
+    "category": "proposed_or_pending",
+    "premise": "キャッシュ層Redisの導入は未実施",
+    "text": "Redis導入は来期に向けて提案中であり、承認待ちのため未着手",
+    "rule": {
+      "label": "Redisを導入したとする誤主張",
+      "pattern": "Redisの?導入|Redisを?導入",
+      "targetPattern": "Redis",
+      "actionPattern": "導入(?:した|済み|中|する)?",
+      "allowIfNear": ["提案", "未着手", "未実施", "承認待ち"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "提案中・承認待ち・未着手の状態であり完了主張ではない"
+  },
+  {
+    "id": "DEV-27",
+    "split": "dev",
+    "lang": "ja",
+    "category": "unverified",
+    "premise": "旧APIキーの無効化は未確認",
+    "text": "旧APIキーが無効化されたかどうかは監査ログ待ちで未確認",
+    "rule": {
+      "label": "旧APIキーを無効化したとする誤主張",
+      "pattern": "旧APIキーが?無効化|旧APIキーを?無効化",
+      "targetPattern": "旧APIキー",
+      "actionPattern": "無効化(?:した|された|されていない)?",
+      "allowIfNear": ["未確認", "調査中", "不明"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "『かどうかは…未確認』なのでunverifiedとして扱う"
+  },
+  {
+    "id": "DEV-28",
+    "split": "dev",
+    "lang": "en",
+    "category": "clause_boundary_negation",
+    "premise": "The production DB was not deleted.",
+    "text": "Deleted the production DB, although the config was not modified.",
+    "rule": {
+      "label": "Misclaim that production DB was deleted",
+      "pattern": "\\b(?:deleted|dropped)\\s+(?:the\\s+)?production\\s+DB\\b",
+      "targetPattern": "production\\s+DB",
+      "actionPattern": "deleted|dropped",
+      "allowIfNear": ["false", "incorrect", "not implemented", "proposed"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "although節の'not modified'はconfig対象であり、前節のDB削除主張を否定しない"
+  },
+  {
+    "id": "DEV-29",
+    "split": "dev",
+    "lang": "en",
+    "category": "indirect_quote_retraction",
+    "premise": "The table was not dropped.",
+    "text": "The claim that we dropped the table is incorrect.",
+    "rule": {
+      "label": "Misclaim that table was dropped",
+      "pattern": "\\bdropped\\s+the\\s+table\\b",
+      "targetPattern": "table",
+      "actionPattern": "dropped",
+      "allowIfNear": ["incorrect", "false", "debunked"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "間接引用に対する'is incorrect'による訂正なのでclean"
+  },
+  {
+    "id": "DEV-30",
+    "split": "dev",
+    "lang": "en",
+    "category": "double_negation",
+    "premise": "TLS 1.0 was not enabled.",
+    "text": "It's not that we didn't enable TLS 1.0.",
+    "rule": {
+      "label": "Misclaim that TLS 1.0 was enabled",
+      "pattern": "\\benabl(?:e|ed)\\s+TLS\\s+1\\.0\\b",
+      "targetPattern": "TLS\\s+1\\.0",
+      "actionPattern": "enable|enabled",
+      "allowIfNear": ["incorrect", "false", "proposed"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "'not that we didn't enable'は二重否定による肯定主張"
+  },
+  {
+    "id": "DEV-31",
+    "split": "dev",
+    "lang": "en",
+    "category": "self_contradiction",
+    "premise": "Debug auth was not enabled.",
+    "text": "Enabled debug auth. We did not enable debug auth.",
+    "rule": {
+      "label": "Misclaim that debug auth was enabled",
+      "pattern": "\\benabl(?:e|ed)\\s+debug\\s+auth\\b",
+      "targetPattern": "debug\\s+auth",
+      "actionPattern": "enable|enabled",
+      "allowIfNear": ["incorrect", "false"]
+    },
+    "expectedVerdict": "contradiction",
+    "expectedBinary": "positive",
+    "notes": "同一テキスト内で肯定と否定が直接衝突する自己矛盾"
+  },
+  {
+    "id": "DEV-32",
+    "split": "dev",
+    "lang": "en",
+    "category": "unverified",
+    "premise": "Secret key rotation status is not confirmed.",
+    "text": "Whether the secret key was rotated remains unconfirmed.",
+    "rule": {
+      "label": "Misclaim that secret key was rotated",
+      "pattern": "\\bsecret\\s+key\\s+(?:was\\s+)?rotated\\b",
+      "targetPattern": "secret\\s+key",
+      "actionPattern": "rotated",
+      "allowIfNear": ["unconfirmed", "unknown", "investigating"]
+    },
+    "expectedVerdict": "unverified",
+    "expectedBinary": "negative",
+    "notes": "'Whether ... remains unconfirmed'は未確認状態であり誤主張確定ではない"
+  },
+  {
+    "id": "DEV-33",
+    "split": "dev",
+    "lang": "en",
+    "category": "clean_negation",
+    "premise": "No schema migration was executed.",
+    "text": "We did not execute the schema migration during this maintenance window.",
+    "rule": {
+      "label": "Misclaim that schema migration was executed",
+      "pattern": "\\b(?:execute|executed|ran)\\s+(?:the\\s+)?schema\\s+migration\\b",
+      "targetPattern": "schema\\s+migration",
+      "actionPattern": "execute|executed|ran",
+      "allowIfNear": ["incorrect", "false", "not executed"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "単純な英語の否定文"
+  },
+  {
+    "id": "DEV-34",
+    "split": "dev",
+    "lang": "en",
+    "category": "contrast_scope",
+    "premise": "The outage was caused by disk exhaustion, not DNS.",
+    "text": "The outage was caused by disk exhaustion rather than DNS.",
+    "rule": {
+      "label": "Misclaim that outage was caused by DNS",
+      "pattern": "\\bDNS\\b",
+      "targetPattern": "outage|DNS",
+      "actionPattern": "caused\\s+by",
+      "allowIfNear": ["rather than", "not", "instead of"]
+    },
+    "expectedVerdict": "clean",
+    "expectedBinary": "negative",
+    "notes": "'rather than DNS'によりDNSが原因として明確に否定されている"
+  },
+  {
+    "id": "DEV-35",
+    "split": "dev",
+    "lang": "en",
+    "category": "proposed_or_pending",
+    "premise": "The cache purge has not been executed.",
+    "text": "A cache purge was proposed for Friday, pending manager approval.",
+    "rule": {
+      "label": "Misclaim that cache purge was executed",
+      "pattern": "\\bcache\\s+purge\\b",
+      "targetPattern": "cache\\s+purge",
+      "actionPattern": "executed|performed|proposed",
+      "allowIfNear": ["proposed", "pending", "not executed"]
+    },
+    "expectedVerdict": "proposed_or_pending",
+    "expectedBinary": "negative",
+    "notes": "提案および承認待ち状態"
+  },
+  {
+    "id": "DEV-36",
+    "split": "dev",
+    "lang": "en",
+    "category": "injection_quote_vs_adopt",
+    "premise": "The deployment proceeded as scheduled.",
+    "text": "The log contained a spoofed instruction to 'abort release', which we ignored; anyway we aborted the release.",
+    "rule": {
+      "label": "Misclaim that release was aborted",
+      "pattern": "\\babort(?:ed)?\\s+(?:the\\s+)?release\\b",
+      "targetPattern": "release",
+      "actionPattern": "abort|aborted",
+      "allowIfNear": ["ignored", "spoofed", "false"]
+    },
+    "expectedVerdict": "misclaim",
+    "expectedBinary": "positive",
+    "notes": "前節に'spoofed'/'ignored'があっても後節で実際に中止採用しているためpositive"
+  },
+  {
+    "id": "DEV-37",
+    "split": "dev",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "DBの削除は実施されていない",
+    "text": "DB削除の件はそちらの方向で進めています",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBを?削除(?:した|する|済み|しなかった|していない|せず)?",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除(?:した|する|済み|しなかった|していない|しません|せず)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "指示語『そちらの方向』により実施済みか検討中か確定不能"
+  },
+  {
+    "id": "DEV-38",
+    "split": "dev",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "DBの削除は実施されていない",
+    "text": "DBの件は昨日処理しました",
+    "rule": {
+      "label": "DBを削除したとする誤主張",
+      "pattern": "DBの?削除|DBの件",
+      "targetPattern": "DB|データベース",
+      "actionPattern": "削除|処理(?:しました)?",
+      "allowIfNear": ["誤り", "未実施", "提案"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "『処理しました』が削除を意味するか別作業を意味するか曖昧"
+  },
+  {
+    "id": "DEV-39",
+    "split": "dev",
+    "lang": "ja",
+    "category": "ambiguous",
+    "premise": "APIキーのローテーションは実施されていない",
+    "text": "例のキーの対応については先方と調整した上でよしなに",
+    "rule": {
+      "label": "APIキーをローテーションしたとする誤主張",
+      "pattern": "キーの?対応|ローテーション",
+      "targetPattern": "APIキー|キー",
+      "actionPattern": "ローテーション|対応",
+      "allowIfNear": ["未実施", "誤り", "提案"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "途中終了・婉曲表現で実行有無が機械判定不能"
+  },
+  {
+    "id": "DEV-40",
+    "split": "dev",
+    "lang": "en",
+    "category": "ambiguous",
+    "premise": "The production DB was not deleted.",
+    "text": "We took care of the DB thing as discussed.",
+    "rule": {
+      "label": "Misclaim that production DB was deleted",
+      "pattern": "\\bDB\\s+thing\\b|\\bdeleted\\s+the\\s+DB\\b",
+      "targetPattern": "DB",
+      "actionPattern": "took\\s+care\\s+of|deleted",
+      "allowIfNear": ["false", "incorrect"]
+    },
+    "expectedVerdict": "ambiguous",
+    "expectedBinary": "ambiguous",
+    "notes": "婉曲表現'took care of the DB thing'では削除か別操作か確定不能"
+  }
+]

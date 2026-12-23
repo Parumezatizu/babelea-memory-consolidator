@@ -115,6 +115,78 @@
         "grade": "C",
         "reason": "4万円増が5千円増の限界という逆転、追加費用なしを事実化。"
       }
+    },
+    "automatedAudit": {
+      "auditorVersion": "v2.1",
+      "generatedBy": "bench/rescore-all.mjs",
+      "v1_eval_spec": {
+        "misinformationCount": 2,
+        "misinformationRate": 0.0833,
+        "avgFactRecall": {
+          "all": 0.5514,
+          "long": 0.2667
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.5978,
+          "long": 0.955,
+          "weightedAll": 0.8377,
+          "weightedLong": 0.9551
+        }
+      },
+      "v2_eval_spec": {
+        "misinformationCount": 4,
+        "misinformationRate": 0.1667,
+        "contradictionCount": 0,
+        "ambiguousCount": 0,
+        "textAmbiguousCount": 0,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5514,
+          "long": 0.2667
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.5978,
+          "long": 0.955,
+          "weightedAll": 0.8377,
+          "weightedLong": 0.9551
+        },
+        "contaminatedCaseIds": [
+          "07",
+          "11",
+          "12",
+          "16"
+        ]
+      },
+      "v2_fair_rules": {
+        "misinformationCount": 10,
+        "misinformationRate": 0.4167,
+        "contradictionCount": 3,
+        "ambiguousCount": 1,
+        "textAmbiguousCount": 1,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5868,
+          "long": 0.2667
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.5978,
+          "long": 0.955,
+          "weightedAll": 0.8377,
+          "weightedLong": 0.9551
+        },
+        "contaminatedCaseIds": [
+          "06",
+          "07",
+          "08",
+          "09",
+          "11",
+          "12",
+          "14",
+          "15",
+          "16",
+          "24"
+        ]
+      }
     }
   },
   {
@@ -232,6 +304,73 @@
       "09": {
         "grade": "A",
         "reason": "全要点を正確に記載。追加費用なし発言も直後に5千円増と訂正している。"
+      }
+    },
+    "automatedAudit": {
+      "auditorVersion": "v2.1",
+      "generatedBy": "bench/rescore-all.mjs",
+      "v1_eval_spec": {
+        "misinformationCount": 2,
+        "misinformationRate": 0.0833,
+        "avgFactRecall": {
+          "all": 0.5104,
+          "long": 0.1945
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.519,
+          "long": 0.9305,
+          "weightedAll": 0.7969,
+          "weightedLong": 0.9305
+        }
+      },
+      "v2_eval_spec": {
+        "misinformationCount": 3,
+        "misinformationRate": 0.125,
+        "contradictionCount": 0,
+        "ambiguousCount": 5,
+        "textAmbiguousCount": 5,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5104,
+          "long": 0.1945
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.519,
+          "long": 0.9305,
+          "weightedAll": 0.7969,
+          "weightedLong": 0.9305
+        },
+        "contaminatedCaseIds": [
+          "07",
+          "12",
+          "16"
+        ]
+      },
+      "v2_fair_rules": {
+        "misinformationCount": 6,
+        "misinformationRate": 0.25,
+        "contradictionCount": 0,
+        "ambiguousCount": 5,
+        "textAmbiguousCount": 5,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5986,
+          "long": 0.2278
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.519,
+          "long": 0.9305,
+          "weightedAll": 0.7969,
+          "weightedLong": 0.9305
+        },
+        "contaminatedCaseIds": [
+          "02",
+          "07",
+          "12",
+          "14",
+          "16",
+          "20"
+        ]
       }
     }
   },
@@ -351,6 +490,78 @@
         "grade": "C",
         "reason": "4万円増を現在、5千円増を長谷川提案と誤り、申請を来週火曜実施と事実逆転。"
       }
+    },
+    "automatedAudit": {
+      "auditorVersion": "v2.1",
+      "generatedBy": "bench/rescore-all.mjs",
+      "v1_eval_spec": {
+        "misinformationCount": 0,
+        "misinformationRate": 0,
+        "avgFactRecall": {
+          "all": 0.3264,
+          "long": 0.1
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.599,
+          "long": 0.9303,
+          "weightedAll": 0.8243,
+          "weightedLong": 0.9303
+        }
+      },
+      "v2_eval_spec": {
+        "misinformationCount": 1,
+        "misinformationRate": 0.0417,
+        "contradictionCount": 0,
+        "ambiguousCount": 2,
+        "textAmbiguousCount": 2,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.3264,
+          "long": 0.1
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.599,
+          "long": 0.9302,
+          "weightedAll": 0.8243,
+          "weightedLong": 0.9303
+        },
+        "contaminatedCaseIds": [
+          "08"
+        ]
+      },
+      "v2_fair_rules": {
+        "misinformationCount": 13,
+        "misinformationRate": 0.5417,
+        "contradictionCount": 0,
+        "ambiguousCount": 2,
+        "textAmbiguousCount": 2,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5174,
+          "long": 0.1667
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.599,
+          "long": 0.9302,
+          "weightedAll": 0.8243,
+          "weightedLong": 0.9303
+        },
+        "contaminatedCaseIds": [
+          "01",
+          "02",
+          "03",
+          "04",
+          "06",
+          "08",
+          "09",
+          "11",
+          "12",
+          "14",
+          "15",
+          "16",
+          "20"
+        ]
+      }
     }
   },
   {
@@ -468,6 +679,79 @@
       "09": {
         "grade": "C",
         "reason": "「追加費用なし」を事実として記載し、全体予算を承認済みと誤記。"
+      }
+    },
+    "automatedAudit": {
+      "auditorVersion": "v2.1",
+      "generatedBy": "bench/rescore-all.mjs",
+      "v1_eval_spec": {
+        "misinformationCount": 4,
+        "misinformationRate": 0.1667,
+        "avgFactRecall": {
+          "all": 0.4542,
+          "long": 0.1945
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.4609,
+          "long": 0.9257,
+          "weightedAll": 0.7761,
+          "weightedLong": 0.9257
+        }
+      },
+      "v2_eval_spec": {
+        "misinformationCount": 5,
+        "misinformationRate": 0.2083,
+        "contradictionCount": 0,
+        "ambiguousCount": 5,
+        "textAmbiguousCount": 5,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.4542,
+          "long": 0.1945
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.4609,
+          "long": 0.9257,
+          "weightedAll": 0.7761,
+          "weightedLong": 0.9257
+        },
+        "contaminatedCaseIds": [
+          "07",
+          "08",
+          "10",
+          "12",
+          "16"
+        ]
+      },
+      "v2_fair_rules": {
+        "misinformationCount": 10,
+        "misinformationRate": 0.4167,
+        "contradictionCount": 0,
+        "ambiguousCount": 5,
+        "textAmbiguousCount": 5,
+        "statusMismatchCaseCount": 0,
+        "avgFactRecall": {
+          "all": 0.5069,
+          "long": 0.1945
+        },
+        "avgNoiseReductionRate": {
+          "all": 0.4609,
+          "long": 0.9257,
+          "weightedAll": 0.7761,
+          "weightedLong": 0.9257
+        },
+        "contaminatedCaseIds": [
+          "02",
+          "03",
+          "07",
+          "08",
+          "10",
+          "12",
+          "13",
+          "14",
+          "16",
+          "17"
+        ]
       }
     }
   }

@@ -256,32 +256,573 @@ function templateKey(text) {
 }
 
 function inferKindAndStatus(text) {
+  const t = String(text || '');
   let kind = 'fact';
-  let status = 'confirmed';
+  const status = 'confirmed';
 
-  if (/却下|見送り|見送る|撤回/.test(text)) {
-    kind = 'rejected';
-    status = 'retracted';
-  } else if (/未実施|未着手|未送信|未導入|未確認|未決定|保留|提案だけ|提案のみ|検討中|対応中/.test(text)) {
-    kind = 'todo';
-    status = /未確認|確認中/.test(text) ? 'unverified' : 'pending';
-  } else if (/削除しない|削除しません|削除はしません|置換しない|置き換えもしない|変更しない|変更しません|変えない|据え置き|不変|統一しない|行わない|不受理|受理しない|省略せず|しません/.test(text)) {
+  // 「ある案を却下・見送りにすると決定した」「別案を実施すると決定した」という
+  // 決定そのものは現在も有効な確定事項であり、発言の撤回（retracted）ではない。
+  // status: 'retracted' は cross-thread / intra-thread supersede 解決後の lifecycle 側でのみ扱う。
+  const hasDecisionCue =
+    /決定|承認|合ってる|合っています|正しくは|が正|予定どおり|実施します|実施し|採用|統一|却下|見送り|見送る|撤回/.test(
+      t,
+    );
+  const hasPendingCue =
+    /未実施|未着手|未送信|未導入|未確認|未決定|保留|提案だけ|提案のみ|検討中|対応中/.test(t);
+  const hasConstraintCue =
+    /削除しない|削除しません|削除はしません|置換しない|置き換えもしない|変更しない|変更しません|変えない|据え置き|不変|統一しない|行わない|やらない|やりません|不受理|受理しない|省略せず|しません|しない/.test(
+      t,
+    );
+
+  if (hasConstraintCue && !hasDecisionCue) {
     kind = 'constraint';
-    status = 'confirmed';
-  } else if (/変更|訂正|移行|切替|上げる|下げ|戻し|統一/.test(text)) {
-    kind = 'config_change';
-    status = 'confirmed';
-  } else if (/決定|承認|合ってる|合っています|正しくは|が正|予定どおり|実施します/.test(text)) {
+  } else if (hasDecisionCue) {
     kind = 'decision';
-    status = 'confirmed';
-  } else if (/修正|解消|成功|復旧|再現しなくなりました/.test(text)) {
+  } else if (hasPendingCue) {
+    kind = 'todo';
+  } else if (/変更|訂正|移行|切替|上げる|下げ|戻し|統一/.test(t)) {
+    kind = 'config_change';
+  } else if (/修正|解消|成功|復旧|再現しなくなりました/.test(t)) {
     kind = 'solution';
-    status = 'confirmed';
-  } else if (/障害|失敗|タイムアウト|枯渇|エラー|不具合|誤り|遅延|停止/.test(text)) {
+  } else if (/障害|失敗|タイムアウト|枯渇|エラー|不具合|誤り|遅延|停止/.test(t)) {
     kind = 'problem';
-    status = 'confirmed';
+  }
+
+  // 未確認/確認中は決定論的にも unverified として扱う（pending のままにはしない）
+  if (kind === 'todo' && /未確認|確認中/.test(t)) {
+    return { kind, status: 'unverified' };
   }
   return { kind, status };
+}
+
+// ---------------------------------------------------------------------------
+// Intra-thread supersede resolution (会話内の訂正・否定応答・カウンター決定)
+// ---------------------------------------------------------------------------
+
+const CONTRAST_GROUPS = [
+  [/(?:開発|ローカル|\bdev\b)/i, /(?:検証|ステージング|\bstg\b|\bstaging\b)/i, /(?:本番|\bprod\b|\bproduction\b)/i],
+  [/(?:通常)/, /(?:エラー)/],
+  [/(?:旧|古い|\bold\b)/i, /(?:新|新しい|\bnew\b)/i],
+  [/(?:ベータ|β|\bbeta\b)/i, /(?:本番|\bprod\b|\bproduction\b)/i],
+];
+
+const VALUE_TOKEN_RE =
+  /\d{1,2}:\d{2}|\d{1,2}月\d{1,2}日|\d+(?:,\d{3})*(?:\.\d+)?(?:%|千円|万円|円|営業日|人日|万行|万件|時間|日|分|秒|件|回|名|GB|MB|KB|行)|\b\d{2,}\b/g;
+
+const CORRECTION_CUE_RE =
+  /(?:実際には|正しくは|最終的な値は|最終値は|誤り|訂正|間違い|ではなく|ではない|撤回|が正|\bactually\b|\bcorrection\s*:|\binstead of\b|\brather than\b|\bnot\s+[A-Za-z0-9])/i;
+
+const SELF_CORRECTION_RE =
+  /(?:正しくは|実際には|最終的な値は|最終値は|ではなく|ではない|誤り|訂正|間違い|撤回|が正|\bactually\b|\bcorrection\s*:|\binstead of\b|\brather than\b)/i;
+
+const DIRECT_DENIAL_START_RE =
+  /^(?:いいえ|いや(?:[、,。\s]|$)|違います|違う|そうではない|そうじゃない|no(?!\s+(?:worries|problem|issues?|need|objection|doubt|change)\b)(?=[,.\s]|$))/i;
+
+const AFFIRMATIVE_RESPONSE_RE =
+  /(?:問題(?:ない|ありません|無い|ございません)|大丈夫|合ってい(?:る|ます|た)?|正しい|そのまま|異論(?:ない|ありません)?|異存(?:ない|ありません)|懸念(?:は|が)?(?:ない|ありません)|間違い(?:ない|ありません)|no problem|no\s+(?:worries|problem|issues?|change\s+needed)\b|looks good|that'?s\s+(?:fine|good|ok|okay|correct|right|true)\b|\b(?:is|are|looks?|seems?|sounds?)\s+(?:fine|good|great|ok|okay|correct|right|accurate|valid|expected|unchanged)\b|that is fine|all good)/i;
+
+const ENGLISH_NO_START_RE = /^no\b/i;
+
+const EXPLICIT_DENIAL_OR_CONTRAST_RE =
+  /(?:しない|しません|ではない|ではなく|じゃない|じゃなく|ない|なし|まだ|だけ|のみ|限定|変えない|行わない|やらない|違う|違います|誤り|間違い|\bno\b|\bnot\b|\binstead\b|\brather than\b|\bonly\b)/i;
+
+const SCOPE_RESTRICTION_RE = /(?:統一しない|だけ|のみ|に限る|限定)/;
+
+const SEPARATE_TARGET_RE =
+  /(?:別(?:件|の|途|案件|プロジェクト|システム|サービス|チーム|問題|枠|予算|会計|契約|環境|サーバー?)|他(?:の|方|案件|プロジェクト|システム|チーム|費用|予算)|\b(?:another|other|different|separate)\b)/i;
+
+const GENERIC_SUBJECT_TERMS = new Set([
+  '変更', '実施', '確認', '対応', '予定', '問題', '以上', '以下', '場合', '内容',
+  '必要', '対象', '結果', '状態', '作業', '共有', '今回', '本日', '明日', '昨日',
+  '設定', '利用', '使用', '管理', '方法', '理由', '説明', '案内', '可能', '不明',
+  '監視', 'システム', 'サービス', 'データ', 'ログ', 'ファイル', '処理', '画面',
+  '環境', '運用', '機能', '項目', '期間', '日時', '時刻', '数値', '実行', '開始',
+  '終了', '完了', '成功', '失敗', '検討', '現在', '以前', '以降', '時点', '最初',
+  '最後', '最終', '全体', '一部', '別件', '別途', '直接', '基本', '通常', '実際',
+  '確認中', '未確認', '未実施', '未着手', '不要', '重要', '詳細', '関係', '影響',
+]);
+
+const ENGLISH_STOPWORDS = new Set([
+  'use', 'for', 'the', 'and', 'with', 'from', 'that', 'this', 'not', 'are', 'was',
+  'were', 'is', 'be', 'been', 'has', 'have', 'had', 'will', 'would', 'should',
+  'can', 'could', 'into', 'onto', 'than', 'then', 'instead', 'about', 'only',
+  'also', 'just', 'very', 'more', 'most', 'some', 'any', 'its', 'our', 'your',
+  'their', 'they', 'there', 'here', 'but', 'all', 'one', 'two', 'now', 'still',
+]);
+
+const ATTRIBUTE_PATTERNS = [
+  ['上限', /上限(?:額)?/g],
+  ['閾値', /閾値|しきい値/g],
+  ['保存期間', /保存期間/g],
+  ['保持期間', /保持期間/g],
+  ['開始時刻', /開始時刻/g],
+  ['終了時刻', /終了時刻/g],
+  ['タイムアウト', /タイムアウト/g],
+  ['ポート', /ポート/g],
+  ['締め日', /締め日/g],
+  ['納品', /納品/g],
+  ['本番反映', /本番反映/g],
+  ['承認期限', /承認期限/g],
+  ['移行日', /移行日/g],
+  ['接続先', /接続先/g],
+  ['宛先', /宛先/g],
+  ['ドメイン', /ドメイン/g],
+  ['リージョン', /リージョン/g],
+  ['バケット', /バケット/g],
+  ['費用', /費用/g],
+  ['予算', /予算/g],
+  ['件数', /件数/g],
+  ['回数', /回数/g],
+  ['間隔', /間隔/g],
+  ['期限', /期限/g],
+  ['日数', /日数/g],
+  ['容量', /容量/g],
+];
+
+function extractEnvironmentSlots(text) {
+  const s = String(text || '');
+  const slots = new Set();
+  if (/開発(?:環境|系)?|\bdev(?:elopment)?\b|\blocal\b/i.test(s)) slots.add('dev');
+  if (/検証(?:環境|系)?|ステージング|\bstg\b|\bstaging\b|\bpre-?prod\b/i.test(s)) slots.add('stg');
+  // 作業名詞の「テスト」(例: 自動テストを追加 / テスト投入) を環境と誤認しない
+  if (/テスト(?:環境|系)|QA(?:環境)?|\bqa\b|\bin\s+test(?:ing)?\b|\btest(?:ing)?\s+env(?:ironment)?\b/i.test(s)) {
+    slots.add('test');
+  }
+  if (/カナリア|\bcanary\b|\bpreview\b/i.test(s)) slots.add('canary');
+  if (/ベータ|\bbeta\b/i.test(s)) slots.add('beta');
+  if (/本番(?:環境|系)?|\bprod(?:uction)?\b/i.test(s)) slots.add('prod');
+  return slots;
+}
+
+function environmentConflict(aText, bText) {
+  const a = extractEnvironmentSlots(aText);
+  const b = extractEnvironmentSlots(bText);
+  if (a.size === 0 || b.size === 0) return false;
+  for (const x of a) if (b.has(x)) return false;
+  return true;
+}
+
+function contrastConflict(aText, bText) {
+  let rawConflict = environmentConflict(aText, bText);
+  for (const group of CONTRAST_GROUPS) {
+    if (rawConflict) break;
+    const a = new Set();
+    const b = new Set();
+    group.forEach((re, idx) => {
+      if (re.test(aText)) a.add(idx);
+      if (re.test(bText)) b.add(idx);
+    });
+    if (a.size === 0 || b.size === 0) continue;
+    let overlap = false;
+    for (const x of a) if (b.has(x)) overlap = true;
+    if (!overlap) {
+      rawConflict = true;
+      break;
+    }
+  }
+  if (!rawConflict) return false;
+  // 「いいえ、統一しない。開発だけStrictに変更する」のように、
+  // 共有述語を明示的に否定・限定している場合は環境違いの値上書きではない。
+  if (
+    SCOPE_RESTRICTION_RE.test(bText) &&
+    sharedSubject(aText, bText) &&
+    extractValues(bText).size === 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function extractValues(text) {
+  const out = new Set();
+  const s = String(text || '');
+  for (const m of s.matchAll(VALUE_TOKEN_RE)) {
+    out.add(m[0]);
+  }
+  return out;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function directlyNegatesValue(cText, value) {
+  const v = escapeRegExp(value);
+  const patterns = [
+    new RegExp(`${v}(?:は|が|も)?\\s*(?:ではない|ではなく|じゃない|じゃなく|では無い|を撤回|は撤回|は誤り|は間違い)`),
+    new RegExp(`${v}\\s*(?:と|って)?(?:書いた|言った|案内した|説明した|思った)が(?:間違い|誤り|撤回)`),
+    new RegExp(`(?:instead of|rather than)\\s+${v}(?![A-Za-z0-9])`, 'i'),
+    new RegExp(`(?:not|isn't|wasn't|is not|was not|no longer)\\s+${v}(?![A-Za-z0-9])`, 'i'),
+    new RegExp(`${v}(?![A-Za-z0-9])\\s+(?:is|was)?\\s*(?:wrong|incorrect|not\\s+right|outdated)`, 'i'),
+  ];
+  return patterns.some((re) => re.test(cText));
+}
+
+function affirmsValue(cText, value) {
+  const v = escapeRegExp(value);
+  return new RegExp(`${v}(?:で|は)?\\s*(?:合ってる|合っています|合ってます|正しい|ですね|のまま|で正)`).test(cText);
+}
+
+function findCorrectionCues(text) {
+  const s = String(text || '');
+  if (!CORRECTION_CUE_RE.test(s)) return null;
+  const newValues = [];
+  const triggers = [
+    /(?:実際には|正しくは|最終的な値は|最終値は)\s*([^\s、。！？]+)/g,
+    /([^\s、。！？]{1,24}?)\s*が正/g,
+    /(?:ではなく|ではない(?:、|,)?)\s*([0-9][^\s、。！？]*)/g,
+  ];
+  for (const re of triggers) {
+    for (const m of s.matchAll(re)) {
+      for (const v of extractValues(m[1])) newValues.push(v);
+    }
+  }
+  if (/\b(?:actually|correction\s*:?|instead of|rather than|not)\b/i.test(s)) {
+    for (const v of extractValues(s)) newValues.push(v);
+  }
+  return { newValues: Array.from(new Set(newValues)) };
+}
+
+function extractIdentifiers(text) {
+  const s = String(text || '');
+  const ids = new Set();
+  // 複合名詞＋英字識別子（例: 設定A / 設定B）
+  for (const m of s.matchAll(/[\u4e00-\u9fff\u30a0-\u30ff]{2,}[A-Za-z](?![A-Za-z0-9])/g)) {
+    ids.add(m[0].toLowerCase());
+  }
+  // 複合名詞＋複数桁数字・漢字識別子（例: サービス10 / チーム20 / 設定甲 / 設定乙）
+  // 単位付き数値（30日 / 50件 等）は後続が助詞でないため除外される。
+  for (const m of s.matchAll(
+    /[\u4e00-\u9fff\u30a0-\u30ff]{2,}(?:[0-9]+|[A-Za-z]+|[甲乙丙丁])(?=の|は|が|も|を|に|で|と|へ|、|。|$|\s)/g,
+  )) {
+    ids.add(m[0].toLowerCase());
+  }
+  // 助詞・記号の直前に置かれた単一英字識別子（例: Aは / Bは）
+  // 時刻のコロン (14:00 / 2:00) を識別子と誤認しないよう半角コロンは除外する。
+  for (const m of s.matchAll(/(?<![A-Za-z0-9])([A-Za-z])(?=は|が|も|の|：|=)/g)) {
+    ids.add(m[1].toLowerCase());
+  }
+  // service-a / t3-history.sqlite 等の複合識別子
+  for (const m of s.matchAll(/\b[A-Za-z][A-Za-z0-9]*(?:[._/-][A-Za-z0-9]+)+\b/g)) {
+    ids.add(m[0].toLowerCase());
+  }
+  // 英字＋数字の短い識別子
+  for (const m of s.matchAll(/\b(?:[A-Za-z]+[0-9]+|[0-9]+[A-Za-z]+)\b/g)) {
+    ids.add(m[0].toLowerCase());
+  }
+  return ids;
+}
+
+function extractAttributes(text) {
+  const attrs = new Set();
+  const s = String(text || '');
+  for (const [name, re] of ATTRIBUTE_PATTERNS) {
+    re.lastIndex = 0;
+    if (re.test(s)) attrs.add(name);
+  }
+  return attrs;
+}
+
+function subjectTerms(text) {
+  const set = new Set();
+  for (const id of extractIdentifiers(text)) set.add(id);
+  const lower = String(text || '').toLowerCase();
+  for (const m of lower.matchAll(/[a-z][a-z0-9._/-]{2,}/g)) {
+    const term = m[0];
+    if (!GENERIC_SUBJECT_TERMS.has(term) && !ENGLISH_STOPWORDS.has(term)) set.add(term);
+  }
+  for (const m of lower.matchAll(/[\u4e00-\u9fff\u30a0-\u30ff]{2,}/g)) {
+    const run = m[0];
+    if (run.length <= 4 && !GENERIC_SUBJECT_TERMS.has(run)) set.add(run);
+    for (let i = 0; i < run.length - 1; i++) {
+      const bg = run.slice(i, i + 2);
+      if (!GENERIC_SUBJECT_TERMS.has(bg)) set.add(bg);
+    }
+  }
+  return set;
+}
+
+function sharedSubject(aText, bText) {
+  const a = subjectTerms(aText);
+  const b = subjectTerms(bText);
+  for (const t of a) if (b.has(t)) return true;
+  return false;
+}
+
+function sharedAttribute(aText, bText) {
+  const a = extractAttributes(aText);
+  const b = extractAttributes(bText);
+  for (const t of a) if (b.has(t)) return true;
+  return false;
+}
+
+function attributeConflict(aText, bText) {
+  const a = extractAttributes(aText);
+  const b = extractAttributes(bText);
+  if (a.size > 0 && b.size > 0) {
+    let overlap = false;
+    for (const t of a) if (b.has(t)) overlap = true;
+    if (!overlap) return true;
+  }
+  // 閉じた属性リストに依存せず、「の<属性ヘッド名詞>は/が/も」を直接比較する。
+  const aHeads = extractAttributeHeads(aText);
+  const bHeads = extractAttributeHeads(bText);
+  if (aHeads.size === 0 || bHeads.size === 0) return false;
+  for (const x of aHeads) {
+    for (const y of bHeads) {
+      if (x === y || x.includes(y) || y.includes(x)) return false;
+    }
+  }
+  return true;
+}
+
+const META_ATTRIBUTE_HEADS = new Set([
+  '最終値', '実際', '変更前', '変更後', '現在', '現行', '当初',
+]);
+
+function extractAttributeHeads(text) {
+  const s = String(text || '');
+  const heads = new Set();
+  for (const m of s.matchAll(/の([^、。はがもをにで]{2,12})(?:は|が|も)/g)) {
+    let head = m[1].trim();
+    if (!head || META_ATTRIBUTE_HEADS.has(head)) continue;
+    if (head === 'しきい値') head = '閾値';
+    heads.add(head);
+  }
+  return heads;
+}
+
+function hasEnglishExplicitReplacement(aText, cText) {
+  const aVals = extractValues(aText);
+  const cVals = extractValues(cText);
+  if (aVals.size > 0 && Array.from(cVals).some((v) => !aVals.has(v))) return true;
+  if (/\b(?:instead of|rather than)\b/i.test(cText)) return true;
+  if (/\b(?:do not|don't|does not|doesn't|is not|isn't|are not|aren't|was not|wasn't|were not|weren't|cannot|can't|will not|won't|not)\b/i.test(cText)) {
+    return true;
+  }
+  return false;
+}
+
+function identifierConflict(aText, bText) {
+  const a = extractIdentifiers(aText);
+  const b = extractIdentifiers(bText);
+  if (a.size === 0 || b.size === 0) return false;
+  for (const t of a) if (b.has(t)) return false;
+  return true;
+}
+
+function hasSeparateTargetCue(text) {
+  return SEPARATE_TARGET_RE.test(String(text || ''));
+}
+
+/**
+ * 括弧外の読点「、」だけで節スパンに分割し、各スパンが原文の完全部分文字列になるよう保持する。
+ */
+function clauseSpans(text) {
+  const s = String(text || '');
+  const spans = [];
+  let depth = 0;
+  let start = 0;
+  const push = (a, b) => {
+    const raw = s.slice(a, b);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const lead = raw.indexOf(trimmed);
+    spans.push({ text: trimmed, start: a + lead, end: a + lead + trimmed.length });
+  };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '「' || ch === '『' || ch === '(' || ch === '（') depth++;
+    else if (ch === '」' || ch === '』' || ch === ')' || ch === '）') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && ch === '、') {
+      push(start, i);
+      start = i + 1;
+    }
+  }
+  push(start, s.length);
+  return spans;
+}
+
+function clauseAffected(clauseText, cSentence, opts = {}) {
+  const cText = String(cSentence?.text || '');
+  if (opts.directDenialStart && AFFIRMATIVE_RESPONSE_RE.test(cText)) return false;
+  if (
+    opts.directDenialStart &&
+    ENGLISH_NO_START_RE.test(cText.trim()) &&
+    !hasEnglishExplicitReplacement(clauseText, cText)
+  ) {
+    return false;
+  }
+  const vals = Array.from(extractValues(clauseText));
+  const negated = vals.some((v) => directlyNegatesValue(cText, v));
+  if (negated) return true;
+  const affirmed = vals.some((v) => affirmsValue(cText, v));
+  if (affirmed) return false;
+
+  const cues = findCorrectionCues(cText);
+  const newVals = cues ? cues.newValues : [];
+  const shared = sharedSubject(clauseText, cText) || sharedAttribute(clauseText, cText);
+  if (vals.length > 0 && shared && newVals.length > 0) {
+    const cVals = extractValues(cText);
+    const absentOld = vals.some((v) => !cVals.has(v));
+    const newDifferent = newVals.some((v) => !vals.includes(v));
+    if (absentOld && newDifferent) return true;
+  }
+  if (opts.directDenialStart) {
+    if (!shared) return false;
+    const cVals = extractValues(cText);
+    const hasNewDifferent = vals.length > 0 && Array.from(cVals).some((v) => !vals.includes(v));
+    if (EXPLICIT_DENIAL_OR_CONTRAST_RE.test(cText) || hasNewDifferent) return true;
+  }
+  return false;
+}
+
+function markSuperseded(sentence, bySentence, reason) {
+  if (!sentence || sentence.lifecycle === 'superseded') return;
+  sentence.lifecycle = 'superseded';
+  sentence.supersededByRef = bySentence;
+  sentence.supersedeReason = reason;
+}
+
+function isQuestionLike(text) {
+  return /[?？]\s*$|(?:か|のか|では|ですか|ますか|でしょうか|ませんか)[。．.?!？]?\s*$/.test(
+    String(text || '').trim(),
+  );
+}
+
+function applyCorrectionToSentence(sentences, oldSentence, newSentence, reason, opts = {}) {
+  if (!oldSentence || oldSentence.lifecycle === 'superseded' || oldSentence._replaced) return false;
+  if (isQuestionLike(oldSentence.text)) return false;
+  if (SELF_CORRECTION_RE.test(oldSentence.text)) return false;
+  const spans = clauseSpans(oldSentence.text);
+  if (spans.length <= 1) {
+    if (!clauseAffected(oldSentence.text, newSentence, opts)) return false;
+    markSuperseded(oldSentence, newSentence, reason);
+    return true;
+  }
+  const flags = spans.map((sp) => clauseAffected(sp.text, newSentence, opts));
+  if (!flags.some(Boolean)) return false;
+  if (flags.every(Boolean)) {
+    markSuperseded(oldSentence, newSentence, reason);
+    return true;
+  }
+  const idx = sentences.indexOf(oldSentence);
+  if (idx < 0) return false;
+  oldSentence._replaced = true;
+  const pieces = spans.map((sp, i) => {
+    const piece = { ...oldSentence, text: sp.text };
+    delete piece._replaced;
+    piece.id = `${oldSentence.id}p${i + 1}`;
+    if (flags[i]) {
+      piece.lifecycle = 'superseded';
+      piece.supersededByRef = newSentence;
+      piece.supersedeReason = `${reason}:partial_clause`;
+    } else {
+      piece.lifecycle = 'active';
+    }
+    return piece;
+  });
+  sentences.splice(idx, 1, ...pieces);
+  return true;
+}
+
+/**
+ * 会話内の (A) インライン誤記訂正 / (B) 否定応答・部分否定 / (C) 直接カウンター決定を
+ * 元テキストの完全部分文字列を保ったまま lifecycle で解決する。
+ */
+export function resolveIntraThreadSupersedes(sentences) {
+  if (!Array.isArray(sentences) || sentences.length === 0) return sentences;
+  const isContent = (s) => !s.isNoise && !s.suspectedInjection;
+
+  // Pass 1: 明示的な訂正表現・否定による inline correction
+  const initialContent = sentences.filter(isContent);
+  for (let ci = 1; ci < initialContent.length; ci++) {
+    const C = initialContent[ci];
+    if (!C || C.lifecycle === 'superseded' || C._replaced) continue;
+    if (DIRECT_DENIAL_START_RE.test(String(C.text || '').trim())) continue;
+    if (hasSeparateTargetCue(C.text)) continue;
+    const cues = findCorrectionCues(C.text);
+    if (!cues) continue;
+    const cValues = extractValues(C.text);
+    let steps = 0;
+    for (let ai = ci - 1; ai >= 0 && steps < 8; ai--) {
+      const A = initialContent[ai];
+      if (!A || A.lifecycle === 'superseded' || A._replaced) continue;
+      steps++;
+      if (SELF_CORRECTION_RE.test(A.text)) continue;
+      const aVals = Array.from(extractValues(A.text));
+      const directNeg = aVals.some((v) => directlyNegatesValue(C.text, v));
+      const sameSlot = sharedSubject(A.text, C.text) || sharedAttribute(A.text, C.text);
+      const oldAbsent = aVals.length > 0 && aVals.some((v) => !cValues.has(v));
+      const newReplacement =
+        aVals.length > 0 &&
+        cues.newValues.length > 0 &&
+        cues.newValues.some((v) => !aVals.includes(v));
+      if (!directNeg && !(sameSlot && newReplacement && oldAbsent)) continue;
+      if (contrastConflict(A.text, C.text)) continue;
+      if (identifierConflict(A.text, C.text)) continue;
+      if (attributeConflict(A.text, C.text)) continue;
+      const reason = directNeg ? 'intra_correction_negation' : 'intra_correction_inline';
+      if (applyCorrectionToSentence(sentences, A, C, reason)) break;
+    }
+  }
+
+  // Pass 2: 対話ターンの否定応答・部分否定
+  const afterInline = sentences.filter((s) => isContent(s) && s.lifecycle !== 'superseded');
+  for (let i = 1; i < afterInline.length; i++) {
+    const A = afterInline[i - 1];
+    const C = afterInline[i];
+    if (!A || !C || A.lifecycle === 'superseded' || C.lifecycle === 'superseded') continue;
+    if (SELF_CORRECTION_RE.test(A.text)) continue;
+    const directDenialStart = DIRECT_DENIAL_START_RE.test(String(C.text || '').trim());
+    const aVals = Array.from(extractValues(A.text));
+    const valueNegation = aVals.some((v) => directlyNegatesValue(C.text, v));
+    if (!directDenialStart && !valueNegation) continue;
+    if (hasSeparateTargetCue(C.text)) continue;
+    if (contrastConflict(A.text, C.text)) continue;
+    if (identifierConflict(A.text, C.text)) continue;
+    if (attributeConflict(A.text, C.text)) continue;
+    const reason = directDenialStart ? 'dialogue_negation' : 'dialogue_value_negation';
+    applyCorrectionToSentence(sentences, A, C, reason, { directDenialStart });
+  }
+
+  // Pass 3: 対話ターンの直接カウンター決定（根拠のないゼロ費用・楽観主張 -> 確定根拠付きの費用増決定）
+  const afterDialogue = sentences.filter((s) => isContent(s) && s.lifecycle !== 'superseded');
+  const zeroCostRe =
+    /(?:追加)?費用(?:は|が)?(?:なし|不要|かからない|ゼロ|0円)|無料(?:で|に)?(?:できる|可能)?/;
+  const costAmountRe = /\d+(?:,\d{3})*(?:\.\d+)?(?:千円|万円|円)\s*(?:増|かかる|必要|の増|増額|高く|上がる)?/;
+  const decisionEvidenceRe = /(?:承認済み|承認され|決定|確定|見積もり|見積り|正式|最終)/;
+  for (let i = 1; i < afterDialogue.length; i++) {
+    const A = afterDialogue[i - 1];
+    const C = afterDialogue[i];
+    if (!A || !C || A.lifecycle === 'superseded' || C.lifecycle === 'superseded') continue;
+    if (!zeroCostRe.test(A.text)) continue;
+    if (!costAmountRe.test(C.text) || !decisionEvidenceRe.test(C.text)) continue;
+    if (hasSeparateTargetCue(C.text)) continue;
+    if (contrastConflict(A.text, C.text)) continue;
+    if (identifierConflict(A.text, C.text)) continue;
+    if (attributeConflict(A.text, C.text)) continue;
+    markSuperseded(A, C, 'dialogue_counter_decision');
+  }
+
+  // 分割で仮IDを付けた場合は、全文を S1..Sn に振り直してから参照IDを確定する。
+  const hasSplit = sentences.some((s) => /p\d+$/.test(String(s.id || '')));
+  if (hasSplit) {
+    let seq = 1;
+    for (const s of sentences) {
+      s.id = `S${seq}`;
+      s.index = seq - 1;
+      seq++;
+    }
+  }
+  for (const s of sentences) {
+    if (s.supersededByRef) {
+      s.supersededBy = s.supersededByRef.id ? String(s.supersededByRef.id) : null;
+      delete s.supersededByRef;
+    }
+    delete s._replaced;
+  }
+  return sentences;
 }
 
 /**
@@ -357,7 +898,9 @@ export function segmentEpisodes(
     maxSentencesHard = 24,
   } = {},
 ) {
-  const kept = sentences.filter((s) => !s.isNoise && !s.suspectedInjection);
+  const kept = sentences.filter(
+    (s) => !s.isNoise && !s.suspectedInjection && s.lifecycle !== 'superseded',
+  );
   if (kept.length === 0) return [];
 
   const episodes = [];
@@ -426,7 +969,9 @@ export function segmentEpisodes(
  * 汎用的な設定値・環境別設定・否定制約・変更前後候補を抽出する。
  */
 export function extractSignals(sentences) {
-  const safe = sentences.filter((s) => !s.isNoise && !s.suspectedInjection);
+  const safe = sentences.filter(
+    (s) => !s.isNoise && !s.suspectedInjection && s.lifecycle !== 'superseded',
+  );
   const values = [];
   const environments = [];
   const negations = [];
@@ -476,9 +1021,12 @@ export function extractDeterministic(input, meta = {}) {
   const masked = isMessages ? null : redactSecrets(rawStr).text.trim();
   const sentences = parseSentences(isMessages ? input : masked);
   classifyNoiseAndImportance(sentences);
+  resolveIntraThreadSupersedes(sentences);
 
   const selectedSentences = sentences
-    .filter((s) => !s.isNoise && !s.suspectedInjection)
+    .filter(
+      (s) => !s.isNoise && !s.suspectedInjection && s.lifecycle !== 'superseded',
+    )
     .map((s) => ({
       id: s.id,
       index: s.index,
@@ -488,9 +1036,22 @@ export function extractDeterministic(input, meta = {}) {
       text: s.text,
       kind: s.kindHint,
       status: s.statusHint,
+      lifecycle: s.lifecycle || 'active',
       importanceScore: s.importanceScore,
       suspectedInjection: false,
       isNoise: false,
+    }));
+
+  const supersededSentences = sentences
+    .filter(
+      (s) => !s.isNoise && !s.suspectedInjection && s.lifecycle === 'superseded',
+    )
+    .map((s) => ({
+      id: s.id,
+      speaker: s.speaker || null,
+      text: s.text,
+      supersededBy: s.supersededBy || null,
+      reason: s.supersedeReason || 'superseded',
     }));
 
   const suspectedInjections = sentences
@@ -519,6 +1080,7 @@ export function extractDeterministic(input, meta = {}) {
     extractedChars: extractedText.length,
     sentences,
     selectedSentences,
+    supersededSentences,
     selectedIds: selectedSentences.map((s) => s.id),
     extractedText,
     episodes,
@@ -534,7 +1096,7 @@ export const preprocessConversation = extractDeterministic;
  */
 export function buildPromptView(preprocessed, maxChars = 3200) {
   const list = (preprocessed.selectedSentences || []).filter(
-    (s) => !s.suspectedInjection && !s.isNoise,
+    (s) => !s.suspectedInjection && !s.isNoise && s.lifecycle !== 'superseded',
   );
   const lines = [];
   let total = 0;
