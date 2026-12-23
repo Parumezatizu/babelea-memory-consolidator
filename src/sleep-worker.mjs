@@ -25,6 +25,14 @@ import { extractDeterministic } from './preprocess.mjs';
 import { extractLexicalAliasPairs } from './lexical-expander.mjs';
 import { selectWithLocalLlm, enrichEpisodeWithLocalLlm, withOnDemandLlamaServer } from './llm-selector.mjs';
 import { initIsolatedStore, ingestEpisodes, compileStoreToBpack, DEFAULT_BABELEA_BIN } from './babelea-bridge.mjs';
+import {
+  getEpisodesDbPath,
+  loadEpisodesByIdsFromDb,
+  loadEpisodesFromDb,
+  loadExistingLlmCacheByHash,
+  pruneThreadsNotInSet,
+  upsertEpisodesInDb,
+} from './episodes-db.mjs';
 import { withStoreLock, writeJsonAtomic } from './store-lock.mjs';
 
 function cpuSample() {
@@ -106,7 +114,10 @@ export async function runSleepConsolidation({
   format = 'auto',
   storeDir,
   projectId = null,
-  maxThreads = 30,
+  maxThreads = 0,
+  excludeSubagents = true,
+  pruneDeletedThreads = false,
+  t3StateDbPath = null,
   useLlm = false,
   llmOptions = {},
   maxLlmCallsPerRun = 12,
@@ -132,30 +143,20 @@ export async function runSleepConsolidation({
   const lockOutcome = await withStoreLock(resolvedStore, lockMode, async () => {
     const statePath = join(resolvedStore, 'sleep-state.json');
     const state = loadState(statePath);
-    const metaPath = join(resolvedStore, 'episodes-meta.json');
-    const existingMetaByHash = new Map();
-    if (existsSync(metaPath)) {
-      try {
-        const parsedMeta = JSON.parse(readFileSync(metaPath, 'utf8'));
-        for (const ep of parsedMeta.episodes || []) {
-          if (ep.episodeContentHash && (ep.llmEnrichedAt || (ep.llmAliases && ep.llmAliases.length > 0))) {
-            existingMetaByHash.set(ep.episodeContentHash, {
-              llmAliases: ep.llmAliases || [],
-              llmEnrichedAt: ep.llmEnrichedAt || null,
-            });
-          }
-        }
-      } catch {
-        // ignore corrupted meta
-      }
-    }
-
-    const threads = loadThreads(sourcePath, { format, projectId, maxThreads });
+    const existingMetaByHash = loadExistingLlmCacheByHash(resolvedStore);
+    const threads = loadThreads(sourcePath, {
+      format,
+      projectId,
+      maxThreads,
+      excludeSubagents,
+      t3StateDbPath,
+    });
 
     const startedAt = Date.now();
     let processedThreads = 0;
     let skippedUnchanged = 0;
     let ingestedEpisodes = 0;
+    let deletedEpisodes = 0;
     let llmCalls = 0;
     let llmFallbacks = 0;
     let totalRawChars = 0;
@@ -205,11 +206,20 @@ export async function runSleepConsolidation({
       totalExtractedChars += extracted.extractedChars || 0;
       blockedInjections += (extracted.suspectedInjections || []).length;
 
-      // 3. エピソード単位でメタ登録し、バッチ末尾で .bfacts → .bpack を一括コンパイル（二重書き込み排除・高速化）
+      // 3. エピソード単位で SQLite 登録＋旧ゴースト `#epN` GC、バッチ末尾で .bfacts → .bpack を一括コンパイル
       const episodesToIngest = buildEpisodesPayload(thread, extracted, { existingMetaByHash });
       if (episodesToIngest.length > 0) {
-        ingestEpisodes(resolvedStore, episodesToIngest, { babeleaBin, syncMemRepo, skipWalIngest: true });
+        const ingRes = ingestEpisodes(resolvedStore, episodesToIngest, {
+          babeleaBin,
+          syncMemRepo,
+          skipWalIngest: true,
+          replaceThreadId: thread.threadId,
+        });
         ingestedEpisodes += episodesToIngest.length;
+        deletedEpisodes += ingRes.deletedEpisodes || 0;
+      } else {
+        const gcRes = upsertEpisodesInDb(resolvedStore, [], { replaceThreadId: thread.threadId });
+        deletedEpisodes += gcRes.deletedCount || 0;
       }
 
       state.threads[thread.threadId] = {
@@ -224,14 +234,24 @@ export async function runSleepConsolidation({
       processedThreads++;
     }
 
+    if (pruneDeletedThreads) {
+      const validThreadIdSet = new Set(threads.map((t) => t.threadId));
+      const pruneRes = pruneThreadsNotInSet(resolvedStore, validThreadIdSet);
+      deletedEpisodes += pruneRes.deletedEpisodes || 0;
+    }
+
     state.stats.totalRuns = (state.stats.totalRuns || 0) + 1;
     state.stats.totalEpisodes = (state.stats.totalEpisodes || 0) + ingestedEpisodes;
     state.stats.lastRunAt = new Date().toISOString();
     saveState(statePath, state);
 
-    // 新規エピソードが投入された場合はゼロコピー .bpack へコンパイルして検索・tuneを高速化
+    // 新規エピソード投入・削除GC・.bpack欠落時はゼロコピー .bpack へコンパイルして検索・tuneを高速化
     let compilation = null;
-    if (ingestedEpisodes > 0) {
+    if (
+      ingestedEpisodes > 0 ||
+      deletedEpisodes > 0 ||
+      !existsSync(join(resolvedStore, 'memory.bpack'))
+    ) {
       compilation = compileStoreToBpack(resolvedStore, { babeleaBin });
     }
 
@@ -241,6 +261,7 @@ export async function runSleepConsolidation({
       processedThreads,
       skippedUnchanged,
       ingestedEpisodes,
+      deletedEpisodes,
       llmCalls,
       llmFallbacks,
       totalRawChars,
@@ -281,8 +302,9 @@ export async function runIdleEnrichment({
   if (resolvedStore.includes('/.local/share/babelea/stores')) {
     throw new Error(`Safety block: refusing to write directly into production Babelea store: ${resolvedStore}`);
   }
+  const dbPath = getEpisodesDbPath(resolvedStore);
   const metaPath = join(resolvedStore, 'episodes-meta.json');
-  if (!existsSync(metaPath)) {
+  if (!existsSync(dbPath) && !existsSync(metaPath)) {
     return { skipped: true, reason: 'no_episodes_meta', enriched: 0 };
   }
 
@@ -292,16 +314,24 @@ export async function runIdleEnrichment({
       return { skipped: true, reason: busyCheck.reason, enriched: 0 };
     }
 
-    const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-    const pending = (meta.episodes || [])
+    const allEpisodes = loadEpisodesFromDb(resolvedStore, { includeFullContext: false });
+    const pendingLight = allEpisodes
       .filter((ep) => !ep.llmEnrichedAt && Array.isArray(ep.selectedSentences) && ep.selectedSentences.length > 0)
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
       .slice(0, maxEpisodesPerRun);
 
-    if (pending.length === 0) {
+    if (pendingLight.length === 0) {
       return { skipped: true, reason: 'no_pending_episodes', enriched: 0 };
     }
 
+    const fullMap = loadEpisodesByIdsFromDb(
+      resolvedStore,
+      pendingLight.map((ep) => ep.id),
+      { includeFullContext: true },
+    );
+    const pending = pendingLight.map((ep) => fullMap.get(ep.id) || ep);
+
+    const updatedEpisodes = [];
     let enriched = 0;
     const llmRun = await withOnDemandLlamaServer(llmOptions, async ({ host, port }) => {
       for (const ep of pending) {
@@ -311,6 +341,7 @@ export async function runIdleEnrichment({
             ep.llmAliases = res.llmAliases;
             ep.aliases = Array.from(new Set([...(ep.aliases || []), ...res.aliases]));
             ep.llmEnrichedAt = new Date().toISOString();
+            updatedEpisodes.push(ep);
             enriched++;
           }
         } catch {
@@ -324,7 +355,7 @@ export async function runIdleEnrichment({
     }
 
     if (enriched > 0) {
-      writeJsonAtomic(metaPath, meta, { mode: 0o600 });
+      upsertEpisodesInDb(resolvedStore, updatedEpisodes);
       compileStoreToBpack(resolvedStore, { babeleaBin });
     }
     return { skipped: false, enriched, pendingChecked: pending.length };
@@ -420,6 +451,15 @@ export function buildEpisodesPayload(
       ]),
     );
 
+    const epSentenceIdSet = new Set(epSentences.map((s) => s.id));
+    const rawSignals = extracted.signals || {};
+    const epSignals = {
+      values: (rawSignals.values || []).filter((x) => epSentenceIdSet.has(x.sentenceId)),
+      environments: (rawSignals.environments || []).filter((x) => epSentenceIdSet.has(x.sentenceId)),
+      negations: (rawSignals.negations || []).filter((x) => epSentenceIdSet.has(x.sentenceId)),
+      changes: (rawSignals.changes || []).filter((x) => epSentenceIdSet.has(x.sentenceId)),
+    };
+
     const epMessageId = epSentences.at(-1)?.messageId || ep.messageId || lastMsgId;
 
     payloads.push({
@@ -427,6 +467,10 @@ export function buildEpisodesPayload(
       threadId: thread.threadId,
       messageId: epMessageId,
       projectId: thread.projectId,
+      projectTitle: thread.projectTitle || '',
+      worktreePath: thread.worktreePath || '',
+      topic: thread.topic || 'general',
+      threadTitle: thread.threadTitle || '',
       date: dateOnly,
       updatedAt: thread.latestUpdatedAt || dateOnly,
       episodeContentHash,
@@ -435,7 +479,7 @@ export function buildEpisodesPayload(
       llmAliases: cachedLlm?.llmAliases || [],
       llmEnrichedAt: cachedLlm?.llmEnrichedAt || null,
       aliases: mergedAliases,
-      signals: extracted.signals || {},
+      signals: epSignals,
       rawChars: extracted.rawChars,
     });
   }

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "babelea-memory": {
+      "command": "node",
+      "args": [
+        "/ABS/PATH/TO/babelea-memory-consolidator/src/mcp-server.mjs",
+        "/ABS/PATH/TO/YOUR_ISOLATED_STORE"
+      ]
+    }
+  }
+}

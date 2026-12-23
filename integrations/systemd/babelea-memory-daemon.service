@@ -1,0 +1,14 @@
+[Unit]
+Description=Babelea Memory Consolidator Local HTTP Daemon & Dashboard (:18796)
+After=default.target
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=3
+Environment=BABELEA_STORE_DIR=%h/.local/share/babelea-consolidated/default
+Environment=BABELEA_DAEMON_PORT=18796
+ExecStart=/usr/bin/env node /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs daemon --store %h/.local/share/babelea-consolidated/default --port 18796
+
+[Install]
+WantedBy=default.target

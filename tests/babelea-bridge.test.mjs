@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import {
   DEFAULT_BABELEA_BIN,
+  hasBabeleaBinary,
   assertSafeStoreDir,
   compileStoreToBpack,
   estimateTokens,
@@ -22,8 +23,8 @@ import {
   searchLayeredAsync,
 } from '../src/babelea-bridge.mjs';
 
-const HAS_BABELEA_BIN = existsSync(DEFAULT_BABELEA_BIN);
-const SKIP_BINARY_IN_CI = Boolean(process.env.CI) && !HAS_BABELEA_BIN;
+const HAS_BABELEA_BIN = hasBabeleaBinary(DEFAULT_BABELEA_BIN);
+const SKIP_BINARY_IN_CI = !HAS_BABELEA_BIN;
 import { INDEX_SCHEMA_SQL, tokenizeForIndex, normalizeText } from '../src/vendor/t3-history.mjs';
 
 function makeTempStore() {

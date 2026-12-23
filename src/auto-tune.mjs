@@ -11,9 +11,10 @@
  *    → 0トークン・パススルー（無関係ノイズを出さないこと）も同時に最適化
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runBabeleaTune, DEFAULT_BABELEA_BIN } from './babelea-bridge.mjs';
+import { getEpisodesDbPath, loadEpisodesFromDb } from './episodes-db.mjs';
 
 const NEGATIVE_QUERIES = [
   '量子冷凍マグロ輸送プロトコルの暗号鍵長は？',
@@ -69,12 +70,12 @@ function extractQueryTerms(text, excludeSet) {
  * 隔離ストアの episodes-meta.json から QA JSONL を自動生成する。
  */
 export function generateQaCasesFromStore(storeDir, { maxPositive = 24, maxNegative = 4 } = {}) {
+  const dbPath = getEpisodesDbPath(storeDir);
   const metaPath = join(storeDir, 'episodes-meta.json');
-  if (!existsSync(metaPath)) {
-    throw new Error(`episodes-meta.json not found in ${storeDir}`);
+  if (!existsSync(dbPath) && !existsSync(metaPath)) {
+    throw new Error(`episodes store not found in ${storeDir}`);
   }
-  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
-  const episodes = Array.isArray(meta.episodes) ? meta.episodes : Object.values(meta.episodes || {});
+  const episodes = loadEpisodesFromDb(storeDir, { includeFullContext: false });
 
   const cases = [];
   let idx = 1;

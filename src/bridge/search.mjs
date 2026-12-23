@@ -1,12 +1,17 @@
 /**
  * Layered (L0 / L1 / L2) and federated memory search (sync + async for MCP server).
+ *
+ * Operates seamlessly in both `bpack+sqlite-fts5` mode (when Rust `babelea` is installed)
+ * and 100% standalone `sqlite-fts5` mode (Node.js >= 24 built-in `node:sqlite`).
  */
 
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { promisify } from 'node:util';
+import { loadEpisodesByIdsFromDb, loadEpisodesFromDb } from '../episodes-db.mjs';
 import { expandQueryTerms } from '../lexical-expander.mjs';
+import { normalizeTopic } from '../topic-inferrer.mjs';
 import { searchHistory } from '../vendor/t3-history.mjs';
 import {
   DEFAULT_BABELEA_BIN,
@@ -15,11 +20,18 @@ import {
   fileIsEmptyOrMissing,
   getEpisodeAllAliases,
   getStorePaths,
+  hasBabeleaBinary,
   isActiveSentence,
-  loadEpisodesMeta,
 } from './store.mjs';
 
 const execFileAsync = promisify(execFile);
+
+function normalizeTopicFilter(topic) {
+  if (!topic || typeof topic !== 'string') return null;
+  const trimmed = topic.trim();
+  if (!trimmed || trimmed === 'all' || trimmed === 'default') return null;
+  return normalizeTopic(trimmed, trimmed);
+}
 
 function resolveMatchesFromPack(packText, metaEpisodes) {
   const byId = new Map(metaEpisodes.map((ep) => [ep.id, ep]));
@@ -41,7 +53,6 @@ function resolveMatchesFromPack(packText, metaEpisodes) {
     }
   };
 
-  // 1. [ep:<id>] タグ付き（WAL由来）をランキング順で厳密マッチ
   const rawSegments = String(packText || '')
     .split(/[。\n]+/)
     .map((s) => s.trim())
@@ -65,7 +76,6 @@ function resolveMatchesFromPack(packText, metaEpisodes) {
     return { matchedEpisodes: matched, snippetsByEp };
   }
 
-  // 2. [src:threadId/messageId] フォールバック
   for (const m of packText.matchAll(/\[src:([^/\]]+)\/([^\]]+)\]/g)) {
     const [, tid, mid] = m;
     const ep = metaEpisodes.find((e) => e.threadId === tid && e.messageId === mid);
@@ -75,7 +85,6 @@ function resolveMatchesFromPack(packText, metaEpisodes) {
     return { matchedEpisodes: matched, snippetsByEp };
   }
 
-  // 3. .bfacts 由来（[ep:...] なし）: packText の各文ごとに最も長く一致する active 原文を1対1で逆引き
   const epIndex = metaEpisodes.map((ep) => ({
     ep,
     sentences: (ep.selectedSentences || [])
@@ -311,7 +320,15 @@ function fallbackSearchMetaEpisodes(metaEpisodes, query, budget) {
     if (hits.length > 0) {
       snippetsByEp.set(ep.id, hits);
     }
-    for (const h of item.sentenceHits.slice(0, 2)) {
+    const entries = item.sentenceHits.length > 0
+      ? item.sentenceHits.slice(0, 2)
+      : (ep.selectedSentences || [])
+          .filter((s) => isActiveSentence(s))
+          .slice(0, 2)
+          .map((s) => ({ sentence: s, text: String(s.text || '').trim() }));
+
+    for (const h of entries) {
+      if (!h.text) continue;
       const kindTag = h.sentence.kind
         ? `[${h.sentence.kind}${h.sentence.status ? `:${h.sentence.status}` : ''}]`
         : '';
@@ -354,28 +371,32 @@ function buildEmptyResult({ level, query, budget, project }) {
 }
 
 function formatLayeredResponse({
+  storeDir,
   normalizedLevel,
   normalizedQuery,
   budget,
   withHistory,
-  meta,
+  metaEpisodes,
   packText,
   searchEngine,
+  fallbackEngineName = 'meta-fallback',
 }) {
   let matchedEpisodes = [];
   let snippetsByEp = new Map();
 
   if (packText) {
-    const resolved = resolveMatchesFromPack(packText, meta.episodes);
+    const resolved = resolveMatchesFromPack(packText, metaEpisodes);
     matchedEpisodes = resolved.matchedEpisodes;
     snippetsByEp = resolved.snippetsByEp;
-  } else {
-    const fb = fallbackSearchMetaEpisodes(meta.episodes, normalizedQuery, budget);
+  }
+
+  if (matchedEpisodes.length === 0) {
+    const fb = fallbackSearchMetaEpisodes(metaEpisodes, normalizedQuery, budget);
     if (fb.matchedEpisodes.length > 0) {
       matchedEpisodes = fb.matchedEpisodes;
       snippetsByEp = fb.snippetsByEp;
-      packText = fb.packText;
-      searchEngine = 'meta-fallback';
+      if (!packText) packText = fb.packText;
+      searchEngine = fallbackEngineName;
     }
   }
 
@@ -389,17 +410,20 @@ function formatLayeredResponse({
       const base = {
         id: ep.id,
         date: ep.date,
+        topic: ep.topic || 'general',
+        threadTitle: ep.threadTitle || '',
         snippet: matched[0] || clipSnippet(ep.title, 140),
         matched,
         title: clipSnippet(ep.title, 100),
-        tags: ep.tags,
+        tags: ep.tags || [],
         source: {
           threadId: ep.threadId,
           messageId: ep.messageId,
+          topic: ep.topic || 'general',
         },
       };
       if (withHistory) {
-        base.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+        base.supersededHistory = extractSupersededHistory(ep, metaEpisodes);
       }
       return base;
     });
@@ -445,11 +469,14 @@ function formatLayeredResponse({
       const item = {
         id: ep.id,
         date: ep.date,
+        topic: ep.topic || 'general',
+        threadTitle: ep.threadTitle || '',
         snippet: matched[0] || ep.title,
         title: ep.title,
         source: {
           threadId: ep.threadId,
           messageId: ep.messageId,
+          topic: ep.topic || 'general',
         },
         aliases: ep.aliases,
         anchors: prioritized.map((s) => ({
@@ -460,7 +487,7 @@ function formatLayeredResponse({
         })),
       };
       if (withHistory) {
-        item.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+        item.supersededHistory = extractSupersededHistory(ep, metaEpisodes);
       }
       return item;
     });
@@ -477,14 +504,23 @@ function formatLayeredResponse({
     };
   }
 
+  const fullById = loadEpisodesByIdsFromDb(
+    storeDir,
+    matchedEpisodes.map((ep) => ep.id),
+    { includeFullContext: true },
+  );
+
   const items = matchedEpisodes.map((ep) => ({
     id: ep.id,
     title: ep.title,
     date: ep.date,
+    topic: ep.topic || 'general',
+    threadTitle: ep.threadTitle || '',
     source: {
       threadId: ep.threadId,
       messageId: ep.messageId,
       projectId: ep.projectId || null,
+      topic: ep.topic || 'general',
     },
     tags: ep.tags,
     aliases: ep.aliases,
@@ -497,8 +533,8 @@ function formatLayeredResponse({
         status: s.status,
         text: s.text,
       })),
-    supersededHistory: extractSupersededHistory(ep, meta.episodes),
-    fullContext: ep.fullContext,
+    supersededHistory: extractSupersededHistory(ep, metaEpisodes),
+    fullContext: fullById.get(ep.id)?.fullContext ?? ep.fullContext ?? '',
     signals: ep.signals || {},
     rawChars: ep.rawChars,
   }));
@@ -550,7 +586,8 @@ function buildQueryPackArgs(paths, normalizedQuery, budget) {
 }
 
 /**
- * 本家 Babelea の hook prefetch / query-pack を同期実行し、L0 / L1 / L2 の階層構造で結果を返す。
+ * Synchronous layered search (L0 / L1 / L2).
+ * Automatically falls back to `episodes.sqlite` when Rust `babelea` or `memory.bpack` is absent.
  */
 export function searchLayered(storeDir, query, options = {}) {
   const {
@@ -570,57 +607,68 @@ export function searchLayered(storeDir, query, options = {}) {
   }
 
   const paths = getStorePaths(storeDir);
-  if (!existsSync(paths.bpackPath)) {
+  const metaEpisodes = loadEpisodesFromDb(paths.storeDir, { includeFullContext: false });
+  if (metaEpisodes.length === 0 && !existsSync(paths.bpackPath)) {
     return buildEmptyResult({ level: normalizedLevel, query: normalizedQuery, budget });
   }
 
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
+  const binaryAvailable = hasBabeleaBinary(babeleaBin);
+  const canUseBpack = binaryAvailable && existsSync(paths.bpackPath);
+
   let packText = '';
-  let searchEngine = 'babelea';
+  let searchEngine = canUseBpack ? 'babelea' : 'sqlite-fts5';
   let usedQueryPack = false;
 
-  const walEmpty = fileIsEmptyOrMissing(paths.bwalPath);
-  if (existsSync(paths.tuningProfilePath) && walEmpty) {
-    try {
-      const rawQp = execFileSync(babeleaBin, buildQueryPackArgs(paths, normalizedQuery, budget), {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      packText = parseQueryPackOutput(rawQp);
-      usedQueryPack = true;
-      searchEngine = 'babelea-profile';
-    } catch {
-      usedQueryPack = false;
-      packText = '';
+  if (canUseBpack) {
+    const walEmpty = fileIsEmptyOrMissing(paths.bwalPath);
+    if (existsSync(paths.tuningProfilePath) && walEmpty) {
+      try {
+        const rawQp = execFileSync(babeleaBin, buildQueryPackArgs(paths, normalizedQuery, budget), {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        packText = parseQueryPackOutput(rawQp);
+        usedQueryPack = true;
+        searchEngine = 'babelea-profile';
+      } catch {
+        usedQueryPack = false;
+        packText = '';
+      }
     }
-  }
 
-  if (!usedQueryPack) {
-    try {
-      const rawOut = execFileSync(babeleaBin, buildPrefetchArgs(paths, normalizedQuery, budget, session), {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      packText = String(rawOut || '').trim();
-      searchEngine = 'babelea';
-    } catch {
-      packText = '';
+    if (!usedQueryPack) {
+      try {
+        const rawOut = execFileSync(
+          babeleaBin,
+          buildPrefetchArgs(paths, normalizedQuery, budget, session),
+          {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
+        packText = String(rawOut || '').trim();
+        searchEngine = 'babelea';
+      } catch {
+        packText = '';
+      }
     }
   }
 
   return formatLayeredResponse({
+    storeDir: paths.storeDir,
     normalizedLevel,
     normalizedQuery,
     budget,
     withHistory,
-    meta,
+    metaEpisodes,
     packText,
     searchEngine,
+    fallbackEngineName: canUseBpack ? 'meta-fallback' : 'sqlite-fts5',
   });
 }
 
 /**
- * searchLayered の非同期版（MCP サーバー等のイベントループをブロックしない）。
+ * Asynchronous layered search (non-blocking for MCP / HTTP servers).
  */
 export async function searchLayeredAsync(storeDir, query, options = {}) {
   const {
@@ -640,83 +688,106 @@ export async function searchLayeredAsync(storeDir, query, options = {}) {
   }
 
   const paths = getStorePaths(storeDir);
-  if (!existsSync(paths.bpackPath)) {
+  const metaEpisodes = loadEpisodesFromDb(paths.storeDir, { includeFullContext: false });
+  if (metaEpisodes.length === 0 && !existsSync(paths.bpackPath)) {
     return buildEmptyResult({ level: normalizedLevel, query: normalizedQuery, budget });
   }
 
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
+  const binaryAvailable = hasBabeleaBinary(babeleaBin);
+  const canUseBpack = binaryAvailable && existsSync(paths.bpackPath);
+
   let packText = '';
-  let searchEngine = 'babelea';
+  let searchEngine = canUseBpack ? 'babelea' : 'sqlite-fts5';
   let usedQueryPack = false;
 
-  const walEmpty = fileIsEmptyOrMissing(paths.bwalPath);
-  if (existsSync(paths.tuningProfilePath) && walEmpty) {
-    try {
-      const { stdout: rawQp } = await execFileAsync(
-        babeleaBin,
-        buildQueryPackArgs(paths, normalizedQuery, budget),
-        { encoding: 'utf8' },
-      );
-      packText = parseQueryPackOutput(rawQp);
-      usedQueryPack = true;
-      searchEngine = 'babelea-profile';
-    } catch {
-      usedQueryPack = false;
-      packText = '';
+  if (canUseBpack) {
+    const walEmpty = fileIsEmptyOrMissing(paths.bwalPath);
+    if (existsSync(paths.tuningProfilePath) && walEmpty) {
+      try {
+        const { stdout: rawQp } = await execFileAsync(
+          babeleaBin,
+          buildQueryPackArgs(paths, normalizedQuery, budget),
+          { encoding: 'utf8' },
+        );
+        packText = parseQueryPackOutput(rawQp);
+        usedQueryPack = true;
+        searchEngine = 'babelea-profile';
+      } catch {
+        usedQueryPack = false;
+        packText = '';
+      }
     }
-  }
 
-  if (!usedQueryPack) {
-    try {
-      const { stdout: rawOut } = await execFileAsync(
-        babeleaBin,
-        buildPrefetchArgs(paths, normalizedQuery, budget, session),
-        { encoding: 'utf8' },
-      );
-      packText = String(rawOut || '').trim();
-      searchEngine = 'babelea';
-    } catch {
-      packText = '';
+    if (!usedQueryPack) {
+      try {
+        const { stdout: rawOut } = await execFileAsync(
+          babeleaBin,
+          buildPrefetchArgs(paths, normalizedQuery, budget, session),
+          { encoding: 'utf8' },
+        );
+        packText = String(rawOut || '').trim();
+        searchEngine = 'babelea';
+      } catch {
+        packText = '';
+      }
     }
   }
 
   return formatLayeredResponse({
+    storeDir: paths.storeDir,
     normalizedLevel,
     normalizedQuery,
     budget,
     withHistory,
-    meta,
+    metaEpisodes,
     packText,
     searchEngine,
+    fallbackEngineName: canUseBpack ? 'meta-fallback' : 'sqlite-fts5',
   });
 }
 
-function formatProjectMatch({
-  meta,
+function formatScopedMatch({
+  storeDir,
+  scopedEpisodes,
+  allEpisodesForHistory,
   normalizedProject,
+  normalizedTopic,
   normalizedLevel,
   normalizedQuery,
   budget,
   withHistory,
 }) {
-  const projectEpisodes = meta.episodes.filter((ep) => ep.projectId === normalizedProject);
-  const fb = fallbackSearchMetaEpisodes(projectEpisodes, normalizedQuery, budget);
+  const fb = fallbackSearchMetaEpisodes(scopedEpisodes, normalizedQuery, budget);
   if (fb.matchedEpisodes.length === 0) return null;
 
   const matchedEpisodes = fb.matchedEpisodes;
   const snippetsByEp = fb.snippetsByEp;
   const packText = fb.packText;
+  const fullById =
+    normalizedLevel === 'L2'
+      ? loadEpisodesByIdsFromDb(
+          storeDir,
+          matchedEpisodes.map((ep) => ep.id),
+          { includeFullContext: true },
+        )
+      : null;
+
+  const historyPool = allEpisodesForHistory || scopedEpisodes;
+
   const items = matchedEpisodes.map((ep) => {
     const matched = snippetsByEp.get(ep.id) || [];
     const base = {
       id: ep.id,
       date: ep.date,
+      topic: ep.topic || 'general',
+      threadTitle: ep.threadTitle || '',
       title: ep.title,
       snippet: matched[0] || ep.title,
       source: {
         threadId: ep.threadId,
         messageId: ep.messageId,
         projectId: ep.projectId || null,
+        topic: ep.topic || 'general',
       },
     };
     if (normalizedLevel === 'L0') {
@@ -735,12 +806,12 @@ function formatProjectMatch({
         }));
     }
     if (normalizedLevel === 'L2') {
-      base.fullContext = ep.fullContext;
+      base.fullContext = fullById?.get(ep.id)?.fullContext ?? ep.fullContext ?? '';
       base.signals = ep.signals || {};
       base.rawChars = ep.rawChars;
     }
     if (withHistory) {
-      base.supersededHistory = extractSupersededHistory(ep, meta.episodes);
+      base.supersededHistory = extractSupersededHistory(ep, historyPool);
     }
     return base;
   });
@@ -748,11 +819,12 @@ function formatProjectMatch({
   const res = {
     level: normalizedLevel,
     project: normalizedProject,
+    ...(normalizedTopic ? { topic: normalizedTopic } : {}),
     query: normalizedQuery,
     budget,
     hit: true,
     passthrough: false,
-    searchEngine: 'babelea-project',
+    searchEngine: normalizedProject !== 'default' ? 'babelea-project' : 'sqlite-topic',
     estimatedTokens: estimateTokens(packText),
     items,
   };
@@ -812,7 +884,7 @@ function searchRawHistoryFallback(historyDbPath, { normalizedLevel, normalizedPr
       const item = {
         id: `raw:${m.thread_id}#${m.message_id}`,
         date: String(m.created_at || '').slice(0, 10),
-        title: m.project_title || m.project_id || 'T3履歴',
+        title: m.project_title || m.project_id || 'History',
         snippet,
         source: {
           threadId: m.thread_id,
@@ -851,11 +923,12 @@ function searchRawHistoryFallback(historyDbPath, { normalizedLevel, normalizedPr
 }
 
 /**
- * 読み取り専用フェデレーション検索（同期版）。
+ * Read-only federated search (synchronous).
  */
 export function searchFederated(storeDir, query, options = {}) {
   const {
     project = 'default',
+    topic = null,
     level = 'L1',
     budget = 500,
     includeHistory = false,
@@ -867,6 +940,7 @@ export function searchFederated(storeDir, query, options = {}) {
 
   const normalizedLevel = ['L0', 'L1', 'L2'].includes(level) ? level : 'L1';
   const normalizedProject = typeof project === 'string' && project.trim() ? project.trim() : 'default';
+  const normalizedTopic = normalizeTopicFilter(topic);
   const normalizedQuery = typeof query === 'string' ? query.trim() : '';
   const withHistory = normalizedLevel === 'L2' || includeHistory === true;
 
@@ -880,47 +954,63 @@ export function searchFederated(storeDir, query, options = {}) {
   }
 
   const paths = getStorePaths(storeDir);
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
 
-  if (normalizedProject !== 'default') {
-    const projectHit = formatProjectMatch({
-      meta,
+  if (normalizedProject !== 'default' || normalizedTopic) {
+    const scopedEpisodes = loadEpisodesFromDb(paths.storeDir, {
+      projectId: normalizedProject !== 'default' ? normalizedProject : null,
+      topic: normalizedTopic,
+      includeFullContext: false,
+    });
+    const allEpisodes = withHistory
+      ? loadEpisodesFromDb(paths.storeDir, { includeFullContext: false })
+      : scopedEpisodes;
+
+    const scopedHit = formatScopedMatch({
+      storeDir: paths.storeDir,
+      scopedEpisodes,
+      allEpisodesForHistory: allEpisodes,
       normalizedProject,
+      normalizedTopic,
       normalizedLevel,
       normalizedQuery,
       budget,
       withHistory,
     });
-    if (projectHit) return projectHit;
+    if (scopedHit) return scopedHit;
 
-    const candidateBin = manualSearchBin !== null
-      ? manualSearchBin
-      : (existsSync(DEFAULT_MANUAL_SEARCH_BIN) ? DEFAULT_MANUAL_SEARCH_BIN : null);
-    if (candidateBin && existsSync(candidateBin)) {
-      try {
-        const raw = execFileSync(
-          candidateBin,
-          ['--project', normalizedProject, '--budget', String(budget), normalizedQuery],
-          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-        );
-        const manualHit = formatManualSearchOutput(raw, {
-          normalizedLevel,
-          normalizedProject,
-          normalizedQuery,
-          budget,
-        });
-        if (manualHit) return manualHit;
-      } catch {
-        // manual search fallback error -> passthrough
+    if (normalizedProject !== 'default') {
+      const candidateBin =
+        manualSearchBin !== null
+          ? manualSearchBin
+          : existsSync(DEFAULT_MANUAL_SEARCH_BIN)
+            ? DEFAULT_MANUAL_SEARCH_BIN
+            : null;
+      if (candidateBin && existsSync(candidateBin)) {
+        try {
+          const raw = execFileSync(
+            candidateBin,
+            ['--project', normalizedProject, '--budget', String(budget), normalizedQuery],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+          const manualHit = formatManualSearchOutput(raw, {
+            normalizedLevel,
+            normalizedProject,
+            normalizedQuery,
+            budget,
+          });
+          if (manualHit) return manualHit;
+        } catch {
+          // ignore fallback error
+        }
       }
-    }
 
-    return buildEmptyResult({
-      level: normalizedLevel,
-      project: normalizedProject,
-      query: normalizedQuery,
-      budget,
-    });
+      return buildEmptyResult({
+        level: normalizedLevel,
+        project: normalizedProject,
+        query: normalizedQuery,
+        budget,
+      });
+    }
   }
 
   const primary = searchLayered(storeDir, normalizedQuery, {
@@ -946,11 +1036,12 @@ export function searchFederated(storeDir, query, options = {}) {
 }
 
 /**
- * 読み取り専用フェデレーション検索（非同期版: MCP サーバー向け）。
+ * Read-only federated search (asynchronous for MCP server).
  */
 export async function searchFederatedAsync(storeDir, query, options = {}) {
   const {
     project = 'default',
+    topic = null,
     level = 'L1',
     budget = 500,
     includeHistory = false,
@@ -962,6 +1053,7 @@ export async function searchFederatedAsync(storeDir, query, options = {}) {
 
   const normalizedLevel = ['L0', 'L1', 'L2'].includes(level) ? level : 'L1';
   const normalizedProject = typeof project === 'string' && project.trim() ? project.trim() : 'default';
+  const normalizedTopic = normalizeTopicFilter(topic);
   const normalizedQuery = typeof query === 'string' ? query.trim() : '';
   const withHistory = normalizedLevel === 'L2' || includeHistory === true;
 
@@ -975,47 +1067,63 @@ export async function searchFederatedAsync(storeDir, query, options = {}) {
   }
 
   const paths = getStorePaths(storeDir);
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
 
-  if (normalizedProject !== 'default') {
-    const projectHit = formatProjectMatch({
-      meta,
+  if (normalizedProject !== 'default' || normalizedTopic) {
+    const scopedEpisodes = loadEpisodesFromDb(paths.storeDir, {
+      projectId: normalizedProject !== 'default' ? normalizedProject : null,
+      topic: normalizedTopic,
+      includeFullContext: false,
+    });
+    const allEpisodes = withHistory
+      ? loadEpisodesFromDb(paths.storeDir, { includeFullContext: false })
+      : scopedEpisodes;
+
+    const scopedHit = formatScopedMatch({
+      storeDir: paths.storeDir,
+      scopedEpisodes,
+      allEpisodesForHistory: allEpisodes,
       normalizedProject,
+      normalizedTopic,
       normalizedLevel,
       normalizedQuery,
       budget,
       withHistory,
     });
-    if (projectHit) return projectHit;
+    if (scopedHit) return scopedHit;
 
-    const candidateBin = manualSearchBin !== null
-      ? manualSearchBin
-      : (existsSync(DEFAULT_MANUAL_SEARCH_BIN) ? DEFAULT_MANUAL_SEARCH_BIN : null);
-    if (candidateBin && existsSync(candidateBin)) {
-      try {
-        const { stdout: raw } = await execFileAsync(
-          candidateBin,
-          ['--project', normalizedProject, '--budget', String(budget), normalizedQuery],
-          { encoding: 'utf8' },
-        );
-        const manualHit = formatManualSearchOutput(raw, {
-          normalizedLevel,
-          normalizedProject,
-          normalizedQuery,
-          budget,
-        });
-        if (manualHit) return manualHit;
-      } catch {
-        // manual search fallback error -> passthrough
+    if (normalizedProject !== 'default') {
+      const candidateBin =
+        manualSearchBin !== null
+          ? manualSearchBin
+          : existsSync(DEFAULT_MANUAL_SEARCH_BIN)
+            ? DEFAULT_MANUAL_SEARCH_BIN
+            : null;
+      if (candidateBin && existsSync(candidateBin)) {
+        try {
+          const { stdout: raw } = await execFileAsync(
+            candidateBin,
+            ['--project', normalizedProject, '--budget', String(budget), normalizedQuery],
+            { encoding: 'utf8' },
+          );
+          const manualHit = formatManualSearchOutput(raw, {
+            normalizedLevel,
+            normalizedProject,
+            normalizedQuery,
+            budget,
+          });
+          if (manualHit) return manualHit;
+        } catch {
+          // ignore fallback error
+        }
       }
-    }
 
-    return buildEmptyResult({
-      level: normalizedLevel,
-      project: normalizedProject,
-      query: normalizedQuery,
-      budget,
-    });
+      return buildEmptyResult({
+        level: normalizedLevel,
+        project: normalizedProject,
+        query: normalizedQuery,
+        budget,
+      });
+    }
   }
 
   const primary = await searchLayeredAsync(storeDir, normalizedQuery, {

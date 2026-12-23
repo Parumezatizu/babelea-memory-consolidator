@@ -1,10 +1,15 @@
 /**
- * Episode formatting, WAL ingestion, and zero-copy .bpack compilation via .bfacts.
+ * Episode formatting, SQLite FTS5 persistence, and optional zero-copy `.bpack` compilation via `.bfacts`.
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  loadEpisodesFromDb,
+  saveSupersedeResolutionToDb,
+  upsertEpisodesInDb,
+} from '../episodes-db.mjs';
 import {
   extractLexicalAliasPairs,
   formatAliasPairsForBfacts,
@@ -15,20 +20,15 @@ import {
   deriveEpisodeTitle,
   getEpisodeAllAliases,
   getStorePaths,
+  hasBabeleaBinary,
   initIsolatedStore,
   isActiveSentence,
-  loadEpisodesMeta,
   sanitizeAliases,
-  saveEpisodesMeta,
 } from './store.mjs';
 
 /**
- * 睡眠整理レイヤーの出力エピソードを、本家 Babelea が高精度にインデックスできる
- * テキスト群へ変換する。
- *
- * - suspectedInjection === true の文は絶対に投入しない
- * - 原文の事実内容を壊さず、Babelea の文境界分割で切り離されないよう同一文内に
- *   出典タグと言い換え語（aliases）を紐づける
+ * Format a consolidated episode into indexable clauses with provenance tags and aliases.
+ * Never outputs sentences flagged with `suspectedInjection === true`.
  */
 export function formatEpisodeForBabelea(episode) {
   if (!episode || typeof episode !== 'object') {
@@ -127,8 +127,7 @@ export function formatEpisodeForBabelea(episode) {
 }
 
 /**
- * エピソード群を本家 Babelea（hook ingest --wal）へ投入し、
- * L0/L1/L2 階層参照用のメタインデックス（episodes-meta.json）を更新する。
+ * Ingest episodes into Tier 2 `episodes.sqlite` FTS5 and, when available, Babelea `.bpack` WAL.
  */
 export function ingestEpisodes(storeDir, episodes, options = {}) {
   const {
@@ -137,18 +136,19 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
     autoCompact = null,
     session = null,
     skipWalIngest = false,
+    replaceThreadId = null,
   } = options;
 
   const paths = initIsolatedStore(storeDir, { babeleaBin });
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
-  const byId = new Map(meta.episodes.map((ep) => [ep.id, ep]));
-
+  const binaryAvailable = hasBabeleaBinary(babeleaBin);
   const list = Array.isArray(episodes) ? episodes : [];
+
   let ingestedEpisodes = 0;
   let ingestedLines = 0;
   let blockedInjections = 0;
   let skippedEpisodes = 0;
   let memRepoSynced = 0;
+  const recordsToUpsert = [];
 
   for (const ep of list) {
     const formatted = formatEpisodeForBabelea(ep);
@@ -159,7 +159,7 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
       continue;
     }
 
-    if (!skipWalIngest) {
+    if (!skipWalIngest && binaryAvailable && existsSync(paths.bpackPath)) {
       try {
         if (existsSync(paths.btombPath) && statSync(paths.btombPath).size === 0) {
           rmSync(paths.btombPath, { force: true });
@@ -206,7 +206,7 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
     }
     ingestedLines += formatted.lines.length;
 
-    if (syncMemRepo) {
+    if (syncMemRepo && binaryAvailable) {
       try {
         const memArgs = ['mem-ingest', paths.memRepoDir, formatted.text];
         if (formatted.date) {
@@ -219,7 +219,7 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
         });
         memRepoSynced++;
       } catch {
-        // mem-ingest が利用不可・失敗しても主系（WAL/bpack）の投入は維持する
+        // Keep primary SQLite/WAL ingestion intact if mem-ingest is unsupported
       }
     }
 
@@ -227,15 +227,24 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
       .map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text))
       .join('\n');
 
-    const record = {
+    recordsToUpsert.push({
       id: formatted.episodeId,
       title: formatted.title,
       threadId: formatted.threadId,
       messageId: formatted.messageId,
       projectId: formatted.projectId,
+      projectTitle: ep.projectTitle || '',
+      worktreePath: ep.worktreePath || '',
+      topic: ep.topic || undefined,
+      threadTitle: ep.threadTitle || '',
       date: formatted.date,
+      updatedAt: ep.updatedAt || formatted.date,
+      episodeContentHash: ep.episodeContentHash || '',
       tags: formatted.tags,
       aliases: formatted.aliases,
+      lexAliases: Array.isArray(ep.lexAliases) ? ep.lexAliases : [],
+      llmAliases: Array.isArray(ep.llmAliases) ? ep.llmAliases : [],
+      llmEnrichedAt: ep.llmEnrichedAt || null,
       selectedSentences: formatted.safeSentences,
       signals: ep.signals || {},
       rawChars: typeof ep.rawChars === 'number' ? ep.rawChars : defaultFullContext.length,
@@ -246,23 +255,25 @@ export function ingestEpisodes(storeDir, episodes, options = {}) {
             ? ep.rawText
             : defaultFullContext,
       ingestedAt: new Date().toISOString(),
-    };
-
-    byId.set(record.id, record);
+    });
     ingestedEpisodes++;
   }
 
-  meta.episodes = Array.from(byId.values());
-  saveEpisodesMeta(paths.episodesMetaPath, meta);
+  const dbOutcome = upsertEpisodesInDb(paths.storeDir, recordsToUpsert, {
+    replaceThreadId,
+    replaceLegacyJsonWithStub: true,
+  });
 
   return {
     storeDir: paths.storeDir,
+    engine: binaryAvailable ? 'bpack+sqlite-fts5' : 'sqlite-fts5',
     ingestedEpisodes,
+    deletedEpisodes: dbOutcome.deletedCount,
     ingestedLines,
     blockedInjections,
     skippedEpisodes,
     memRepoSynced,
-    totalEpisodesInMeta: meta.episodes.length,
+    totalEpisodesInMeta: dbOutcome.totalEpisodes,
   };
 }
 
@@ -298,20 +309,19 @@ function buildBfactsAliasPairs(cleanStatement, ep) {
 }
 
 /**
- * 隔離ストア内の整理済みエピソードを `babelea export` でゼロコピー `.bpack` へコンパイルする。
+ * Resolve cross-thread superseding facts in `episodes.sqlite` and, when the Rust `babelea`
+ * binary is installed, compile active episodes into a zero-copy `.bpack` index.
  */
 export function compileStoreToBpack(storeDir, options = {}) {
   const { babeleaBin = DEFAULT_BABELEA_BIN, packName = 'sleep' } = options;
   const paths = getStorePaths(storeDir);
-  const meta = loadEpisodesMeta(paths.episodesMetaPath);
+  const loadedEpisodes = loadEpisodesFromDb(paths.storeDir, { includeFullContext: false });
 
-  const resolved = resolveCrossThreadSupersedes(meta.episodes);
-  meta.episodes = resolved.episodes;
-  meta.slotLedger = resolved.slotLedger;
-  saveEpisodesMeta(paths.episodesMetaPath, meta);
+  const resolved = resolveCrossThreadSupersedes(loadedEpisodes);
+  saveSupersedeResolutionToDb(paths.storeDir, resolved.episodes, resolved.slotLedger);
 
   const tsvLines = [];
-  for (const ep of meta.episodes) {
+  for (const ep of resolved.episodes) {
     const episodeId = String(ep.id || `${ep.threadId || 'unknown'}#${ep.messageId || 'unknown'}`).trim();
     const sentences = Array.isArray(ep.selectedSentences) ? ep.selectedSentences : [];
     for (const s of sentences) {
@@ -344,6 +354,19 @@ export function compileStoreToBpack(storeDir, options = {}) {
     };
   }
 
+  if (!hasBabeleaBinary(babeleaBin)) {
+    return {
+      compiled: false,
+      skipped: true,
+      reason: 'babelea_binary_unavailable',
+      engine: 'sqlite-fts5',
+      lines: tsvLines.length,
+      bpackPath: paths.bpackPath,
+      supersededCount: resolved.supersededCount,
+      activeSlotsCount: resolved.activeSlotsCount,
+    };
+  }
+
   const corpusPath = join(paths.storeDir, 'sleep-corpus.bfacts');
   writeFileSync(corpusPath, tsvLines.join('\n') + '\n', { mode: 0o600 });
 
@@ -355,9 +378,16 @@ export function compileStoreToBpack(storeDir, options = {}) {
 
   writeFileSync(paths.bwalPath, '', { mode: 0o600 });
   rmSync(paths.btombPath, { force: true });
+  try {
+    if (existsSync(paths.bpackPath)) chmodSync(paths.bpackPath, 0o600);
+    if (existsSync(`${paths.bpackPath}.lock`)) chmodSync(`${paths.bpackPath}.lock`, 0o600);
+  } catch {
+    // ignore chmod errors
+  }
 
   return {
     compiled: true,
+    engine: 'bpack+sqlite-fts5',
     lines: tsvLines.length,
     corpusPath,
     bpackPath: paths.bpackPath,

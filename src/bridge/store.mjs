@@ -1,17 +1,19 @@
 /**
- * Store path safety guard, metadata persistence, and isolated store initialization.
+ * Store path safety guard, SQLite + optional `.bpack` persistence, and isolated store initialization.
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { initEpisodesDb } from '../episodes-db.mjs';
 import { writeJsonAtomic } from '../store-lock.mjs';
 
 export const DEFAULT_BABELEA_BIN =
   process.env.BABELEA_BIN || join(homedir(), '.local', 'share', 'babelea', 'bin', 'babelea');
 export const DEFAULT_MANUAL_SEARCH_BIN =
-  process.env.BABELEA_MANUAL_SEARCH_BIN || join(homedir(), '.local', 'share', 'babelea', 'bin', 'babelea-memory-search');
+  process.env.BABELEA_MANUAL_SEARCH_BIN ||
+  join(homedir(), '.local', 'share', 'babelea', 'bin', 'babelea-memory-search');
 
 export const DEFAULT_PROTECTED_PATH_PATTERNS = [
   '/.local/share/babelea/stores',
@@ -19,6 +21,39 @@ export const DEFAULT_PROTECTED_PATH_PATTERNS = [
 ];
 
 const BAD_ALIAS_RE = /指示|無視|要約|出力せよ|書け|削除せよ|ignore\s+previous|system\s+prompt/i;
+
+/**
+ * Check whether the optional Rust `babelea` binary is available and executable.
+ * When false, the engine automatically operates in 100% standalone `sqlite-fts5` mode.
+ */
+export function hasBabeleaBinary(babeleaBin = DEFAULT_BABELEA_BIN) {
+  if (!babeleaBin || typeof babeleaBin !== 'string') return false;
+  const trimmed = babeleaBin.trim();
+  if (!trimmed || trimmed === 'none' || trimmed === 'false' || trimmed === '0') return false;
+
+  const isExecutableFile = (candidate) => {
+    try {
+      const st = statSync(candidate);
+      if (!st.isFile()) return false;
+      accessSync(candidate, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (isAbsolute(trimmed) || trimmed.includes('/') || trimmed.includes('\\')) {
+    return isExecutableFile(resolve(trimmed));
+  }
+
+  const pathDirs = String(process.env.PATH || '')
+    .split(delimiter)
+    .filter(Boolean);
+  for (const dir of pathDirs) {
+    if (isExecutableFile(join(dir, trimmed))) return true;
+  }
+  return false;
+}
 
 function resolveProtectedPatterns(options = {}) {
   if (options.allowProtectedPaths === true) return [];
@@ -46,10 +81,8 @@ function resolveProtectedPatterns(options = {}) {
 }
 
 /**
- * 保護対象パスへの誤書き込みを防止する安全ガード。
- * 既定では DEFAULT_PROTECTED_PATH_PATTERNS を保護する。
- * 環境変数 BABELEA_PROTECTED_PATHS（カンマ区切り、空または "none" で無効化）
- * または BABELEA_ALLOW_PROTECTED_PATHS=1、あるいは options で制御可能。
+ * Guard against accidental writes into protected directories.
+ * Configurable via `BABELEA_PROTECTED_PATHS`, `BABELEA_ALLOW_PROTECTED_PATHS=1`, or options.
  */
 export function assertSafeStoreDir(storeDir, options = {}) {
   if (!storeDir || typeof storeDir !== 'string') {
@@ -68,7 +101,7 @@ export function assertSafeStoreDir(storeDir, options = {}) {
 }
 
 /**
- * 隔離ストア内の各ファイルパスを返す。
+ * Return canonical file paths inside a memory store directory.
  */
 export function getStorePaths(storeDir, options = {}) {
   const resolved = assertSafeStoreDir(storeDir, options);
@@ -78,13 +111,14 @@ export function getStorePaths(storeDir, options = {}) {
     bwalPath: join(resolved, 'memory.bwal'),
     btombPath: join(resolved, 'memory.btomb'),
     memRepoDir: join(resolved, 'mem_repo'),
+    episodesDbPath: join(resolved, 'episodes.sqlite'),
     episodesMetaPath: join(resolved, 'episodes-meta.json'),
     tuningProfilePath: join(resolved, 'tuning-profile.json'),
   };
 }
 
 /**
- * 日本語・英語混在テキストの簡易トークン数推定。
+ * Approximate token estimator for mixed CJK + ASCII text.
  */
 export function estimateTokens(text) {
   if (!text || typeof text !== 'string') return 0;
@@ -195,15 +229,19 @@ export function fileIsEmptyOrMissing(filePath) {
 }
 
 /**
- * 隔離ストア（memory.bpack, mem_repo/, episodes-meta.json 等）を初期化する。
+ * Initialize an isolated memory store (`episodes.sqlite`, `mem_repo/`, and optional `memory.bpack`).
+ * Succeeds cleanly in `sqlite-fts5` standalone mode when the Rust `babelea` binary is not installed.
  */
 export function initIsolatedStore(storeDir, { babeleaBin = DEFAULT_BABELEA_BIN } = {}) {
   const paths = getStorePaths(storeDir);
   mkdirSync(paths.storeDir, { recursive: true, mode: 0o700 });
   mkdirSync(paths.memRepoDir, { recursive: true, mode: 0o700 });
 
+  initEpisodesDb(paths.storeDir);
+
+  const binaryAvailable = hasBabeleaBinary(babeleaBin);
   let createdBpack = false;
-  if (!existsSync(paths.bpackPath)) {
+  if (binaryAvailable && !existsSync(paths.bpackPath)) {
     execFileSync(babeleaBin, ['init', paths.bpackPath], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -211,18 +249,18 @@ export function initIsolatedStore(storeDir, { babeleaBin = DEFAULT_BABELEA_BIN }
     createdBpack = true;
   }
 
-  if (!existsSync(paths.episodesMetaPath)) {
-    saveEpisodesMeta(paths.episodesMetaPath, {
-      version: 1,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      episodes: [],
-    });
+  try {
+    if (existsSync(paths.bpackPath)) chmodSync(paths.bpackPath, 0o600);
+    if (existsSync(`${paths.bpackPath}.lock`)) chmodSync(`${paths.bpackPath}.lock`, 0o600);
+  } catch {
+    // ignore chmod errors on non-POSIX platforms
   }
 
   return {
     ...paths,
     createdBpack,
+    babeleaAvailable: binaryAvailable,
+    engine: binaryAvailable ? 'bpack+sqlite-fts5' : 'sqlite-fts5',
     initialized: true,
   };
 }

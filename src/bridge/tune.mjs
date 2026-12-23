@@ -1,14 +1,15 @@
 /**
- * Wrappers for official `babelea tune` and `babelea mem-decay`.
+ * Wrappers for optional `babelea tune` and `babelea mem-decay`.
+ * Gracefully skips when running in standalone `sqlite-fts5` mode without the Rust `babelea` binary.
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DEFAULT_BABELEA_BIN, getStorePaths } from './store.mjs';
+import { DEFAULT_BABELEA_BIN, getStorePaths, hasBabeleaBinary } from './store.mjs';
 
 /**
- * 本家 `babelea tune` を呼び出すラッパー。
+ * Run `babelea tune` against `memory.bpack` when the Rust binary is installed.
  */
 export function runBabeleaTune(storeDir, qaJsonlPath, outJsonPath, options = {}) {
   const {
@@ -18,6 +19,15 @@ export function runBabeleaTune(storeDir, qaJsonlPath, outJsonPath, options = {})
   } = options;
 
   const paths = getStorePaths(storeDir);
+  if (!hasBabeleaBinary(babeleaBin)) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'babelea_binary_unavailable',
+      engine: 'sqlite-fts5',
+      storeDir: paths.storeDir,
+    };
+  }
   if (!existsSync(paths.bpackPath)) {
     throw new Error(`memory.bpack not found in ${paths.storeDir}`);
   }
@@ -47,6 +57,11 @@ export function runBabeleaTune(storeDir, qaJsonlPath, outJsonPath, options = {})
   let profile = null;
   if (existsSync(targetOut)) {
     try {
+      chmodSync(targetOut, 0o600);
+    } catch {
+      // ignore chmod errors
+    }
+    try {
       profile = JSON.parse(readFileSync(targetOut, 'utf8'));
     } catch {
       profile = null;
@@ -64,11 +79,20 @@ export function runBabeleaTune(storeDir, qaJsonlPath, outJsonPath, options = {})
 }
 
 /**
- * 本家 `babelea mem-decay` を呼び出すラッパー（mem_repo が存在する場合）。
+ * Run `babelea mem-decay` when `mem_repo` is initialized and the Rust binary is installed.
  */
 export function runBabeleaDecay(storeDir, today, options = {}) {
   const { babeleaBin = DEFAULT_BABELEA_BIN } = options;
   const paths = getStorePaths(storeDir);
+
+  if (!hasBabeleaBinary(babeleaBin)) {
+    return {
+      skipped: true,
+      reason: 'babelea_binary_unavailable',
+      memRepoDir: paths.memRepoDir,
+      stdout: '',
+    };
+  }
 
   const indexJsonPath = join(paths.memRepoDir, 'index.json');
   if (!existsSync(paths.memRepoDir) || !existsSync(indexJsonPath)) {

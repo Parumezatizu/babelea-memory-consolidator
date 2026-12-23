@@ -39,20 +39,41 @@ function detectEnv(text) {
   return 'global';
 }
 
+const IGNORED_SNAKE_PREFIX_RE = /^(?:wm|hwnd|ws|vk|cb|em|nm|sw|mb|err|sig|gl)_/i;
+const CONFIG_KEY_HINT_RE =
+  /^(?:max|min|default|enable|disable|allow|cache|rate|retry|timeout|batch|buffer|pool|log)_|_(?:limit|size|count|port|timeout|interval|ttl|mode|tier|concurrency|threads|url|path|enabled|disabled|retries|ratio|threshold|budget|host|dir|file|ms|sec|mb|gb|kb|cap|window|depth)$/i;
+const CONFIG_ASSIGN_RE =
+  /(?:[=:：]\s*(?:["'`]?[A-Za-z0-9._-]+|\d+)|に設定|へ変更|に変更|から\s*[^\s、。→にをへ]{1,32}\s*(?:へ|に)?(?:変更|移行|切替|切り替え|更新))/;
+
+function isLikelyConfigSnakeKey(candidate, text) {
+  const lower = candidate.toLowerCase();
+  if (IGNORED_SNAKE_PREFIX_RE.test(lower)) return false;
+  if (CONFIG_KEY_HINT_RE.test(lower)) return true;
+  if (CONFIG_ASSIGN_RE.test(text)) {
+    const hasValue =
+      /\d|\b(?:true|false|on|off|enabled|disabled|none|null)\b|有効|無効|["'`][^"'`]+["'`]/i.test(
+        text,
+      );
+    if (hasValue) return true;
+  }
+  return false;
+}
+
 function detectSubject(text) {
   for (const rule of SUBJECT_RULES) {
     if (rule.re.test(text)) return rule.subject;
   }
 
-  // Fallback: explicit CLI flag (--foo-bar), file path, or snake/kebab key
+  // Fallback: explicit CLI flag (--foo-bar), file path, or config-like snake_case key
   const flagMatch = text.match(/--([a-z][a-z0-9-]{2,})/i);
   if (flagMatch) return flagMatch[1].toLowerCase().replace(/-/g, '_');
 
   const pathMatch = text.match(/(?:\/[a-zA-Z0-9._-]+){2,}/);
   if (pathMatch) return pathMatch[0].toLowerCase();
 
-  const keyMatch = text.match(/\b([a-z][a-z0-9]*_[a-z0-9_]+)\b/i);
-  if (keyMatch) return keyMatch[1].toLowerCase();
+  for (const m of text.matchAll(/\b([a-z][a-z0-9]*_[a-z0-9_]+)\b/gi)) {
+    if (isLikelyConfigSnakeKey(m[1], text)) return m[1].toLowerCase();
+  }
 
   return null;
 }

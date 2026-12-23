@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "babelea-memory": {
+      "type": "local",
+      "command": [
+        "node",
+        "/ABS/PATH/TO/babelea-memory-consolidator/src/mcp-server.mjs",
+        "/ABS/PATH/TO/YOUR_ISOLATED_STORE"
+      ],
+      "enabled": true
+    }
+  }
+}

@@ -1,17 +1,16 @@
 /**
  * Official Babelea Bridge & Layered Memory Access (L0 / L1 / L2)
  *
- * Re-exports the modular bridge implementation under ./bridge/:
- * - ./bridge/store.mjs   : safety path guard, metadata persistence, store initialization
- * - ./bridge/compile.mjs : episode formatting, WAL ingestion, .bfacts -> .bpack compilation
- * - ./bridge/search.mjs  : layered (L0/L1/L2) & federated search (sync + async)
- * - ./bridge/tune.mjs    : babelea tune & mem-decay wrappers
+ * Supports dual-engine execution:
+ * - `bpack+sqlite-fts5` when the optional Rust `babelea` binary is installed
+ * - `sqlite-fts5` 100% standalone Node.js >= 24 fallback when `babelea` is absent
  */
 
 export {
   DEFAULT_BABELEA_BIN,
   DEFAULT_MANUAL_SEARCH_BIN,
   DEFAULT_PROTECTED_PATH_PATTERNS,
+  hasBabeleaBinary,
   assertSafeStoreDir,
   getStorePaths,
   estimateTokens,

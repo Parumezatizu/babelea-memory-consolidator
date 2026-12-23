@@ -9,12 +9,22 @@
     }
   },
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /ABS/PATH/TO/babelea-memory-consolidator/integrations/claude-code/turn1-digest-hook.mjs"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "node /ABS/PATH/TO/babelea-memory-consolidator/src/cli.mjs sync --input \"$HOME/.claude/projects\" --format claude-code --store /ABS/PATH/TO/YOUR_ISOLATED_STORE --max-threads 10"
+            "command": "node /ABS/PATH/TO/babelea-memory-consolidator/integrations/claude-code/stop-sync-hook.mjs"
           }
         ]
       }

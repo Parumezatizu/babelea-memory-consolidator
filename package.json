@@ -1,7 +1,7 @@
 {
   "name": "babelea-memory-consolidator",
-  "version": "0.2.0",
-  "description": "Zero-dependency local memory consolidator for Babelea: instant deterministic sync (zero hallucination) + optional idle CPU LLM enrichment & auto-tuning.",
+  "version": "1.0.0",
+  "description": "Zero-dependency local 3-tier long-term memory engine, MCP server, Turn-1 SSOT digest injector, and browser management console for coding agents.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -17,21 +17,27 @@
   ],
   "bin": {
     "babelea-consolidate": "./src/cli.mjs",
-    "babelea-memory-mcp": "./src/mcp-server.mjs"
+    "babelea-mem": "./bin/babelea-mem.mjs",
+    "babelea-memory-mcp": "./src/mcp-server.mjs",
+    "babelea-memory-daemon": "./src/memory-daemon.mjs"
   },
   "scripts": {
-    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node tests/long-thread.test.mjs && node --test tests/store-lock.test.mjs tests/lexical-and-supersede.test.mjs tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs",
+    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node tests/long-thread.test.mjs && node --test tests/store-lock.test.mjs tests/lexical-and-supersede.test.mjs tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs tests/web-dashboard.test.mjs tests/ssot-and-daemon.test.mjs tests/standalone-sqlite-fallback.test.mjs",
+    "daemon": "node src/cli.mjs daemon",
     "bench:deterministic": "node src/cli.mjs bench-24 --mode deterministic",
     "bench:llm": "node src/cli.mjs bench-24 --mode llm"
   },
   "keywords": [
     "babelea",
     "ai-memory",
+    "long-term-memory",
     "mcp",
-    "local-llm",
-    "cpu-only",
+    "sqlite-fts5",
     "extractive-memory",
     "claude-code",
-    "codex"
+    "codex",
+    "cursor",
+    "opencode",
+    "t3-code"
   ]
 }
