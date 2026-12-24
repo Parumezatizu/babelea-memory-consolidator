@@ -11,6 +11,8 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { extractQueryFeatures } from './episodes-db.mjs';
+import { expandQueryTerms } from './lexical-expander.mjs';
 import { formatJst, normalizeText, redactSecrets } from './vendor/t3-history.mjs';
 
 export const DEFAULT_HISTORY_DB_PATH =
@@ -209,17 +211,49 @@ export function getThreadContext({
         anchorReason = 'message_id_not_found_fallback_latest';
       }
     } else if (query && String(query).trim()) {
-      const normQ = normalizeText(String(query).trim());
+      const rawQ = String(query).trim();
+      const normQ = normalizeText(rawQ);
       const terms = normQ.split(/\s+/).filter(Boolean);
+      const features = extractQueryFeatures(rawQ, { maxFeatures: 24 });
+      const expanded = expandQueryTerms(rawQ, { maxExtra: 6 })
+        .map((t) => normalizeText(String(t || '').trim()))
+        .filter((t) => t.length >= 2 && !terms.includes(t));
       let bestIdx = -1;
       let bestScore = 0;
 
       for (let i = 0; i < rows.length; i += 1) {
         const hay = String(rows[i].norm_text || normalizeText(String(rows[i].text || '')));
         let score = 0;
-        if (hay.includes(normQ)) score += 5;
+        const matchedConcepts = new Set();
+        if (hay.includes(normQ)) score += 6;
         for (const t of terms) {
-          if (hay.includes(t)) score += 2;
+          if (hay.includes(t)) {
+            score += 2;
+            if (t.length >= 2) matchedConcepts.add(t);
+          }
+        }
+        for (const f of features) {
+          if (f.kind === 'kanjiSingle') continue;
+          const needle = normalizeText(f.lower);
+          if (needle && hay.includes(needle)) {
+            score += f.isAlias ? Math.min(1.5, f.baseWeight * 0.9) : Math.min(3.0, f.baseWeight * 0.8);
+            if (!f.derived && !f.generic && needle.length >= 2) {
+              matchedConcepts.add(needle);
+            }
+          }
+        }
+        for (const ex of expanded) {
+          if (hay.includes(ex)) {
+            score += 1.5;
+            if (!matchedConcepts.has(ex)) {
+              matchedConcepts.add(`syn:${ex}`);
+            }
+          }
+        }
+        // Multi-concept coverage bonus: prefer messages matching multiple distinct concepts
+        // (including synonym expansions) over messages hitting a single token repeatedly.
+        if (matchedConcepts.size >= 2) {
+          score += (matchedConcepts.size - 1) * 2.5;
         }
         if (rows[i].role === 'user' && score > 0) score += 0.25;
         if (score > bestScore || (score > 0 && score === bestScore)) {

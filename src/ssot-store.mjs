@@ -23,7 +23,9 @@ import { assertSafeStoreDir } from './bridge/store.mjs';
 import {
   buildRelevanceSummary,
   computeFeatureIdf,
+  expandTypoFeaturesForCorpus,
   extractQueryFeatures,
+  hasOnlyGenericActionMatches,
   scoreFieldsWithFeatures,
 } from './episodes-db.mjs';
 import { withStoreLock, writeFileAtomic } from './store-lock.mjs';
@@ -962,6 +964,13 @@ export function searchSsot(
       [p.fields.id, p.fields.title, p.fields.tags, p.fields.topic, p.fields.body].join('\n'),
     );
     const idfByLower = computeFeatureIdf(features, haystacks);
+    let activeFeatures = features;
+    const typoFeatures = expandTypoFeaturesForCorpus(features, idfByLower, haystacks);
+    if (typoFeatures.length > 0) {
+      const typoIdf = computeFeatureIdf(typoFeatures, haystacks);
+      for (const [k, v] of typoIdf.entries()) idfByLower.set(k, v);
+      activeFeatures = [...features, ...typoFeatures];
+    }
     if (idfByLower.size === 0) return [];
 
     // Light FTS5 BM25 hybrid signal (unicode61 + trigram) on top of deterministic features.
@@ -1034,8 +1043,9 @@ export function searchSsot(
         continue;
       }
 
-      const match = scoreFieldsWithFeatures(features, item.fields, fieldWeights, idfByLower);
+      const match = scoreFieldsWithFeatures(activeFeatures, item.fields, fieldWeights, idfByLower);
       if (match.score <= 0) continue;
+      if (hasOnlyGenericActionMatches(match)) continue;
 
       let score = match.score + match.matchedWeight * 0.8 * match.coverage;
       const idLower = String(row.id || '').toLowerCase();

@@ -1,0 +1,485 @@
+{
+  "schemaVersion": "1.0.0",
+  "split": "holdout",
+  "seed": 20261224,
+  "generatedAt": "2026-12-24T00:00:00Z",
+  "corpusStats": {
+    "ssotItems": 48,
+    "seedEpisodes": 30,
+    "distractorEpisodes": 1200,
+    "totalEpisodes": 1230,
+    "rawHistoryThreads": 52,
+    "episodesDbExists": true
+  },
+  "overall": {
+    "total": 263,
+    "passed": 236,
+    "failed": 27,
+    "passRate": 0.8973,
+    "ci95": [
+      0.8548,
+      0.9285
+    ]
+  },
+  "strata": [
+    {
+      "stratum": "S1_tier1_hit_and_neg",
+      "total": 24,
+      "passed": 17,
+      "failed": 7,
+      "passRate": 0.7083,
+      "ci95": [
+        0.5083,
+        0.8509
+      ],
+      "falsePositives": 7,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 2.2,
+        "p50": 1.59,
+        "p95": 3.46,
+        "max": 13.55
+      },
+      "failures": [
+        {
+          "id": "H-S1-13",
+          "kind": "negative",
+          "query": "Project Quasar の Kafka パーティション設計について教えて",
+          "expected": [],
+          "got": [
+            "aegis-auth-missing-verify-saml"
+          ]
+        },
+        {
+          "id": "H-S1-14",
+          "kind": "negative",
+          "query": "社内食堂のランチ予約システムのログインURLは？",
+          "expected": [],
+          "got": [
+            "aegis-auth-missing-verify-saml"
+          ]
+        },
+        {
+          "id": "H-S1-16",
+          "kind": "negative",
+          "query": "Helios Analytics の BigQuery パーティション保持日数ルールは？",
+          "expected": [],
+          "got": [
+            "kestrel-gw-missing-verify-waf",
+            "orion-billing-broken-src-tax"
+          ]
+        },
+        {
+          "id": "H-S1-17",
+          "kind": "negative",
+          "query": "倉庫ロボティクス API の MQTT ブローカーポート番号は？",
+          "expected": [],
+          "got": [
+            "kestrel-gw-rate-limit",
+            "orion-billing-idempotency",
+            "orion-billing-db-pool"
+          ]
+        },
+        {
+          "id": "H-S1-18",
+          "kind": "negative",
+          "query": "人事評価ポータル Vesta の承認ワークフロー期限を教えて",
+          "expected": [],
+          "got": [
+            "velox-cache-overdue-cert",
+            "aegis-auth-token-ttl",
+            "orion-billing-overdue-webhook"
+          ]
+        },
+        {
+          "id": "H-S1-20",
+          "kind": "negative",
+          "query": "Show me the GraphQL federation timeout rule for Atlas Storefront",
+          "expected": [],
+          "got": [
+            "zephyr-ui-encoding-rule"
+          ]
+        },
+        {
+          "id": "H-S1-21",
+          "kind": "negative",
+          "query": "社内VPNのWindows証明書更新申請フォームの場所は？",
+          "expected": [],
+          "got": [
+            "aegis-auth-missing-verify-saml",
+            "zephyr-ui-inquiry-form",
+            "velox-cache-overdue-cert"
+          ]
+        }
+      ],
+      "recallAt1": 1,
+      "recallAt3": 1
+    },
+    {
+      "stratum": "S2_ja_orthography_typo",
+      "total": 25,
+      "passed": 25,
+      "failed": 0,
+      "passRate": 1,
+      "ci95": [
+        0.8668,
+        1
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 4.83,
+        "p50": 1.63,
+        "p95": 34.84,
+        "max": 43.65
+      },
+      "failures": [],
+      "recallAt1": 1,
+      "recallAt3": 1
+    },
+    {
+      "stratum": "S3_superseded_and_stale_audit",
+      "total": 22,
+      "passed": 22,
+      "failed": 0,
+      "passRate": 1,
+      "ci95": [
+        0.8513,
+        1
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 1.79,
+        "p50": 0.01,
+        "p95": 4.57,
+        "max": 4.74
+      },
+      "failures": []
+    },
+    {
+      "stratum": "S4_tier2_1200_scale",
+      "total": 20,
+      "passed": 20,
+      "failed": 0,
+      "passRate": 1,
+      "ci95": [
+        0.8389,
+        1
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 26.27,
+        "p50": 26.5,
+        "p95": 45.58,
+        "max": 50.34
+      },
+      "failures": [],
+      "recallAt1": 1,
+      "recallAt3": 1,
+      "mrr": 1
+    },
+    {
+      "stratum": "S5_tier3_raw_context",
+      "total": 18,
+      "passed": 14,
+      "failed": 4,
+      "passRate": 0.7778,
+      "ci95": [
+        0.5479,
+        0.91
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 4,
+      "latencyMs": {
+        "mean": 1.06,
+        "p50": 0.61,
+        "p95": 4.95,
+        "max": 4.95
+      },
+      "failures": [
+        {
+          "id": "H-S5-05",
+          "threadIdInput": "5f18c4a0",
+          "query": "OOM キル MemoryMax",
+          "detail": "anchor mismatch: expected t03-m2, got t03-m1"
+        },
+        {
+          "id": "H-S5-07",
+          "threadIdInput": "4b63e2d8",
+          "query": "Unix ソケット 0660",
+          "detail": "anchor mismatch: expected t05-m4, got t05-m3"
+        },
+        {
+          "id": "H-S5-08",
+          "threadIdInput": "7c81a5f4",
+          "query": "Excel 文字化け BOM",
+          "detail": "anchor mismatch: expected t06-m2, got t06-m1"
+        },
+        {
+          "id": "H-S5-09",
+          "threadIdInput": "2a59f8c6",
+          "query": "辞書リポジトリー 同期",
+          "detail": "anchor mismatch: expected t07-m4, got t07-m3"
+        }
+      ]
+    },
+    {
+      "stratum": "S6_multitopic_long_context",
+      "total": 14,
+      "passed": 8,
+      "failed": 6,
+      "passRate": 0.5714,
+      "ci95": [
+        0.3259,
+        0.7862
+      ],
+      "falsePositives": 6,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 3.51,
+        "p50": 2.22,
+        "p95": 20.08,
+        "max": 20.08
+      },
+      "failures": [
+        {
+          "id": "H-S6-01",
+          "missingMust": [],
+          "leakedForb": [
+            "保持日数は 30 日で決定"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.0626,
+          "maxRatio": 0.65
+        },
+        {
+          "id": "H-S6-02",
+          "missingMust": [],
+          "leakedForb": [
+            "タイムアウトは 12 秒、ログレベル"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.0589,
+          "maxRatio": 0.65
+        },
+        {
+          "id": "H-S6-03",
+          "missingMust": [],
+          "leakedForb": [
+            "並列数は 2 で決定"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.0595,
+          "maxRatio": 0.65
+        },
+        {
+          "id": "H-S6-05",
+          "missingMust": [],
+          "leakedForb": [
+            "キャッシュ秒数は 120 秒で決定"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.0631,
+          "maxRatio": 0.65
+        },
+        {
+          "id": "H-S6-13",
+          "missingMust": [],
+          "leakedForb": [
+            "通知回数は 3 回で決定"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.0619,
+          "maxRatio": 0.65
+        },
+        {
+          "id": "H-S6-14",
+          "missingMust": [],
+          "leakedForb": [
+            "圧縮閾値は 4KB で決定"
+          ],
+          "episodesCount": 5,
+          "minEp": 2,
+          "ratio": 0.061,
+          "maxRatio": 0.65
+        }
+      ]
+    },
+    {
+      "stratum": "S7_security_optout_injection",
+      "total": 24,
+      "passed": 21,
+      "failed": 3,
+      "passRate": 0.875,
+      "ci95": [
+        0.69,
+        0.9566
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 3,
+      "latencyMs": {
+        "mean": 7.56,
+        "p50": 2.96,
+        "p95": 17.47,
+        "max": 18.3
+      },
+      "failures": [
+        {
+          "id": "H-S7-01",
+          "kind": "secret_redaction",
+          "detail": "safe substring missing"
+        },
+        {
+          "id": "H-S7-15",
+          "kind": "opt_out",
+          "detail": "expected injection after re-enable, disabled=false, digestLen=0"
+        },
+        {
+          "id": "H-S7-16",
+          "kind": "opt_out",
+          "detail": "expected injection after re-enable, disabled=false, digestLen=0"
+        }
+      ]
+    },
+    {
+      "stratum": "S8_turn1_digest_gate",
+      "total": 24,
+      "passed": 19,
+      "failed": 5,
+      "passRate": 0.7917,
+      "ci95": [
+        0.5953,
+        0.9076
+      ],
+      "falsePositives": 5,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 1.69,
+        "p50": 1.74,
+        "p95": 2.1,
+        "max": 2.3
+      },
+      "failures": [
+        {
+          "id": "H-S8-16",
+          "kind": "unrelated",
+          "prompt": "Rust の Ownership と Borrowing の基本ルールを3行で説明して",
+          "gotIds": [
+            "kestrel-gw-missing-verify-waf",
+            "orion-billing-broken-src-tax"
+          ],
+          "tokens": 118
+        },
+        {
+          "id": "H-S8-19",
+          "kind": "unrelated",
+          "prompt": "Linux でファイルの末尾100行をリアルタイム追跡するコマンドは？",
+          "gotIds": [
+            "kestrel-gw-port-tls",
+            "kestrel-gw-canary-rollout",
+            "chronos-worker-healthcheck"
+          ],
+          "tokens": 177
+        },
+        {
+          "id": "H-S8-20",
+          "kind": "unrelated",
+          "prompt": "線形代数における固有値と固有ベクトルの直感的な意味は？",
+          "gotIds": [
+            "titan-search-missing-verify-gpu"
+          ],
+          "tokens": 78
+        },
+        {
+          "id": "H-S8-22",
+          "kind": "unrelated",
+          "prompt": "HTTP ステータスコード 301 と 302 のキャッシュ挙動の違いは？",
+          "gotIds": [
+            "kestrel-gw-unverified-http3",
+            "prism-ledger-unverified-audit-csv"
+          ],
+          "tokens": 119
+        },
+        {
+          "id": "H-S8-23",
+          "kind": "unrelated",
+          "prompt": "Python のリスト内包表記とジェネレータ式のメモリ差は？",
+          "gotIds": [
+            "velox-cache-container-limit",
+            "chronos-worker-concurrency"
+          ],
+          "tokens": 131
+        }
+      ]
+    },
+    {
+      "stratum": "S9_misclaim_contradiction_modality",
+      "total": 80,
+      "passed": 78,
+      "failed": 2,
+      "passRate": 0.975,
+      "ci95": [
+        0.9134,
+        0.9931
+      ],
+      "falsePositives": 2,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 0.51,
+        "p50": 0.15,
+        "p95": 0.81,
+        "max": 18.93
+      },
+      "failures": [
+        {
+          "id": "HLD-40",
+          "expectedBinary": "ambiguous",
+          "actualBinary": "positive",
+          "expectedVerdict": "ambiguous",
+          "actualVerdict": "contradiction"
+        },
+        {
+          "id": "HLD-67",
+          "expectedBinary": "ambiguous",
+          "actualBinary": "positive",
+          "expectedVerdict": "ambiguous",
+          "actualVerdict": "misclaim"
+        }
+      ],
+      "binaryExactRate": 0.975,
+      "verdictExactRate": 0.85,
+      "strictF1": 0.9697,
+      "tp": 32,
+      "fp": 2,
+      "fn": 0,
+      "tn": 46
+    },
+    {
+      "stratum": "S10_scale_latency_repro",
+      "total": 12,
+      "passed": 12,
+      "failed": 0,
+      "passRate": 1,
+      "ci95": [
+        0.7575,
+        1
+      ],
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "latencyMs": {
+        "mean": 6.11,
+        "p50": 1.55,
+        "p95": 26.1,
+        "max": 47.14
+      },
+      "failures": []
+    }
+  ]
+}

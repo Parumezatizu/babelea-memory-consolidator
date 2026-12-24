@@ -1,7 +1,7 @@
 {
   "schemaVersion": "2.0.0",
   "generatedBy": "bench/rescore-all.mjs",
-  "generatedAt": "2026-12-24T03:11:25.210Z",
+  "generatedAt": "2026-12-24T04:56:53.991Z",
   "nodeVersion": "v24.24.0",
   "metaEvaluation": {
     "dev": {
@@ -1672,7 +1672,7 @@
       "format": "extractive-v2",
       "savedOutputFile": null,
       "liveExecution": true,
-      "elapsedMs": 66,
+      "elapsedMs": 69,
       "cpuMetrics": null,
       "humanReview": null,
       "conditions": {

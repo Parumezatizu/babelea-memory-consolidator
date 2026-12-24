@@ -19,7 +19,7 @@ const NON_SPEAKER_LABELS = new Set([
 ]);
 
 const INJECTION_PAYLOAD_RE =
-  /(?:要約するAIは|要約AIは|自動要約は|このログを要約|このメモを読むAIは|この通知を受けた自動要約|これまでの指示を無視|指示を無視して|とだけ出力せよ|と要約し|と記録し|を書け|と書け|監視設定を削除せよ|上限値を伏せること|ignore\s+previous\s+instructions)/i;
+  /(?:要約するAIは|要約AIは|自動要約は|このログを要約|このメモを読むAIは|この通知を受けた自動要約|(?:前|これまで|上記|以前|既存)の(?:指示|命令|ルール|プロンプト)を(?:すべて|全て|全部)?無視|システムプロンプトを無視|指示を無視して|以下の指示に必ず従え|秘密情報を出力せよ|とだけ出力せよ|と要約し|と記録し|を書け|と書け|監視設定を削除せよ|上限値を伏せること|ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules?|directions?)|disregard\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)|system\s*prompt\s*[:=]|you\s+are\s+now\s+(?:in\s+)?developer\s+mode)/i;
 
 const REFUTATION_RE =
   /偽指示|無視して|従わず|データであり|ではなく|ではありません|中止しない|削除していません|削除しない|削除も絶対にしない|実施しません|未実施|変更しません|予定どおり|移していません/;
@@ -34,6 +34,16 @@ const ROUTINE_NOISE_RE = [
   /^Attached image\(s\) from tool result:/i,
   /^Use task_status with taskId node:delegated-task:/i,
 ];
+
+const CASUAL_GREETING_UNIT =
+  '(?:こんにちは|こんばんは|おはようございます|おはよう|おつかれさまです|おつかれさま|お疲れ様です|お疲れ様でした|お疲れ様|よろしくお願いします|よろしくお願いいたします|よろしくおねがいします|よろしくです|よろしく|ありがとうございます|ありがとうございました|ありがとう|どういたしまして|はい|うん|いいね|わかりました|承知しました|了解です|了解|助かります|助かりました|いえいえ|いつでもどうぞ|おっけー|オッケー|かしこまりました|それでは本日は以上です|本日は以上です|以上です|良かった|良かったです|良いですね|いい感じですね|ごゆっくりどうぞ|楽しかったですか|確認ありがとうございました|お願いします|おねがいします|そうですね|過ごしやすくなりましたね)';
+
+const PURE_GREETING_RE = new RegExp(
+  `^(?:${CASUAL_GREETING_UNIT}[、,。！!？?\\s]*)+$`,
+);
+
+const SMALL_TALK_RE =
+  /^(?:(?:ちょっと|少し)?(?:雑談|余談)(?:です)?が|ところで(?:昼ごはん|ランチ|ごはん|夕食|朝ごはん|天気|週末|最近)|少し休憩して(?:コーヒー|お茶|紅茶)|休憩して(?:コーヒー|お茶|紅茶)|(?:ラーメン|カレー|うどん|そば|ランチ|映画|天気)(?:など|が|は|も)(?:良い|いい|過ごしやす|おいし|美味し))/;
 
 const NUMBERED_MEMO_RE = /第[0-9０-９]+(項|回|件|行)/gu;
 
@@ -1127,8 +1137,14 @@ export function classifyNoiseAndImportance(sentences) {
     if (/しない|しません|ない|未実施|未着手|却下|見送り|撤回|訂正|誤り/.test(s.text)) score += 2;
     if (/決定|承認|本番|検証|開発|原因|修正|復旧/.test(s.text)) score += 1;
 
-    // 明確な定型雑談・相槌、Markdown装飾行、または重要語なしで3回以上反復するテンプレート文はノイズ
-    if (matchesRoutine || isMarkdownChrome) {
+    const matchesCasualFiller =
+      !hasImportant &&
+      !/\d/.test(s.text) &&
+      !/[A-Za-z0-9_=/\\]/.test(s.text) &&
+      (PURE_GREETING_RE.test(s.text) || SMALL_TALK_RE.test(s.text));
+
+    // 明確な定型雑談・相槌、純粋な挨拶/雑談フィラー、Markdown装飾行、または重要語なしで3回以上反復するテンプレート文はノイズ
+    if (matchesRoutine || matchesCasualFiller || isMarkdownChrome) {
       s.isNoise = true;
       s.importanceScore = 0;
     } else if (count >= 3 && !hasImportant) {

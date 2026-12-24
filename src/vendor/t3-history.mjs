@@ -172,10 +172,10 @@ const SECRET_PATTERNS = [
     name: "bearer",
     re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi,
   },
-  // URL userinfo password.
+  // URI userinfo password (http/https, postgres/postgresql, mysql, mariadb, mongodb, redis, amqp, etc.).
   {
     name: "url_credentials",
-    re: /(\bhttps?:\/\/[^\s:/@]+:)[^\s@]+@/gi,
+    re: /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)(?!\[REDACTED\]@)[^\s@]+@/gi,
     replace: (m, prefix) => `${prefix}${REDACTED}@`,
   },
   // Query string or key=value assignments whose key looks sensitive.

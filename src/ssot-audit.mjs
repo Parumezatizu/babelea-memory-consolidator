@@ -451,6 +451,17 @@ function detectAttributeConflicts(attrsA, attrsB) {
   return conflicts;
 }
 
+const VERIFY_DEADLINE_RE = /(?:verify_due|expires)\s*:\s*(\d{4}-\d{2}-\d{2})|期限\s*[:：]\s*(\d{4}-\d{2}-\d{2})/i;
+
+function extractVerifyDeadline(verifyHint) {
+  if (!verifyHint) return null;
+  const m = String(verifyHint).match(VERIFY_DEADLINE_RE);
+  if (!m) return null;
+  const dateStr = m[1] || m[2] || '';
+  const ms = parseDateMs(dateStr);
+  return ms !== null ? { dateStr, ms } : null;
+}
+
 // ---------- 1. auditSsotStore (Muse #1) ----------
 
 /**
@@ -473,6 +484,7 @@ export function auditSsotStore(storeDir, options = {}) {
   const staleItems = [];
   const brokenSources = [];
   const missingVerifyHints = [];
+  const verifyOverdueItems = [];
   const activeItems = [];
 
   for (const item of items) {
@@ -546,6 +558,24 @@ export function auditSsotStore(storeDir, options = {}) {
         sourceFile: item.sourceFile,
       });
     }
+
+    // 4b) Verify deadline overdue (verify_due / expires / 期限)
+    if ((!isSupersededOrDeprecated || includeSuperseded) && item.verifyHint) {
+      const deadline = extractVerifyDeadline(item.verifyHint);
+      if (deadline && nowMs > deadline.ms) {
+        const overdueDays = Math.floor((nowMs - deadline.ms) / msPerDay);
+        verifyOverdueItems.push({
+          id: item.id,
+          topic: item.topic,
+          category: item.category,
+          title: item.title,
+          verifyHint: item.verifyHint,
+          deadlineDate: deadline.dateStr,
+          overdueDays,
+          sourceFile: item.sourceFile,
+        });
+      }
+    }
   }
 
   // 5) Duplicate / conflicting active pairs
@@ -591,6 +621,7 @@ export function auditSsotStore(storeDir, options = {}) {
     staleItems.length +
     brokenSources.length +
     missingVerifyHints.length +
+    verifyOverdueItems.length +
     duplicateGroups.length;
 
   return {
@@ -606,6 +637,7 @@ export function auditSsotStore(storeDir, options = {}) {
     staleItems,
     brokenSources,
     missingVerifyHints,
+    verifyOverdueItems,
     duplicateGroups,
   };
 }

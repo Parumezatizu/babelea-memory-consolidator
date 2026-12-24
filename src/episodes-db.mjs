@@ -644,7 +644,7 @@ const GENERIC_ACTION_TERMS = new Set([
   '情報', '仕様', '名前', '番号', '時間', '構成', '環境', '開発', '本番', '検証',
   'コード', 'プログラム', 'メッセージ', 'ログ', 'コマンド', 'オプション', 'パラメータ',
   '文法', 'ビルド', 'デプロイ', 'デバッグ', '失敗', '成功', '起動', '停止', '取得',
-  '対策', '一覧', 'ポート', 'タイムアウト', 'バックアップ', 'キャッシュ', 'サービス',
+  '対策', '一覧', 'ポート', 'タイムアウト', 'キャッシュ', 'サービス',
   'システム', 'アプリ', 'テーブル', 'キー', '辞書', '値', '文字', '型', '比較', '変換',
   '出力', '入力', '表示', '検索', '上限', '下限', '監視', '通知', '保持',
   'コミット', 'プッシュ', 'プル', 'マージ', 'ブランチ', 'リベース', 'クローン',
@@ -671,7 +671,7 @@ const ECOSYSTEM_TERMS = new Set([
   'typescript', 'javascript', 'react', 'docker', 'compose', 'sqlite', 'postgres',
   'postgresql', 'mysql', 'redis', 'csv', 'json', 'yaml', 'toml', 'cli', 'api',
   'sql', 'git', 'linux', 'ubuntu', 'golang', 'go', 'c', 'cpp', 'c++', 'ruby',
-  'php', 'html', 'css', 'bash', 'shell',
+  'php', 'html', 'css', 'bash', 'shell', 'バックアップ', 'backup',
 ]);
 
 const GENERIC_QUERY_TERMS = new Set([...GENERIC_ACTION_TERMS, ...ECOSYSTEM_TERMS]);
@@ -696,6 +696,131 @@ export function isGenericActionTerm(term) {
 
 export function isEcosystemTerm(term) {
   return ECOSYSTEM_TERMS.has(String(term || '').toLowerCase());
+}
+
+/**
+ * Check whether two lowercase strings are within Damerau-Levenshtein distance <= 1
+ * (substitution, insertion, deletion, or adjacent transposition).
+ */
+export function isDamerauLevenshteinAtMost1(a, b) {
+  const s = String(a || '');
+  const t = String(b || '');
+  if (s === t) return true;
+  const lenS = s.length;
+  const lenT = t.length;
+  if (Math.abs(lenS - lenT) > 1) return false;
+  if (lenS === lenT) {
+    let diff = -1;
+    let diff2 = -1;
+    for (let i = 0; i < lenS; i += 1) {
+      if (s[i] !== t[i]) {
+        if (diff === -1) diff = i;
+        else if (diff2 === -1) diff2 = i;
+        else return false;
+      }
+    }
+    if (diff2 === -1) return true; // single substitution
+    return diff2 === diff + 1 && s[diff] === t[diff2] && s[diff2] === t[diff]; // transposition
+  }
+  const shorter = lenS < lenT ? s : t;
+  const longer = lenS < lenT ? t : s;
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i += 1;
+      j += 1;
+    } else if (!skipped) {
+      skipped = true;
+      j += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns true when every matched feature is a generic action word (or single kanji).
+ * Prevents negative-control queries containing only generic words like "設定" or "変更"
+ * from producing false-positive hits.
+ */
+export function hasOnlyGenericActionMatches(match) {
+  const matched = Array.isArray(match?.matched) ? match.matched : [];
+  if (matched.length === 0) return true;
+  return !matched.some((m) => !m.genericAction && m.kind !== 'kanjiSingle');
+}
+
+/**
+ * Bounded typo fallback expansion against actual corpus vocabulary.
+ * Only activates for non-generic, non-derived features that had 0 exact hits in the corpus:
+ *  - ASCII identifiers: length >= 5 (never matches short terms like RAM/VRAM/port/sort)
+ *  - Katakana words: length >= 4
+ */
+export function expandTypoFeaturesForCorpus(
+  features,
+  idfByLower,
+  haystacks,
+  { preLowered = false } = {},
+) {
+  const candidates = (Array.isArray(features) ? features : []).filter((f) => {
+    if (!f || f.generic || f.derived || f.isAlias) return false;
+    if ((idfByLower?.get(f.lower) || 0) > 0) return false;
+    if (f.kind === 'ascii') return f.lower.length >= 5 && /^[a-z0-9_.-]+$/.test(f.lower);
+    if (f.kind === 'katakana') return f.lower.length >= 4;
+    return false;
+  });
+  if (candidates.length === 0 || !Array.isArray(haystacks) || haystacks.length === 0) {
+    return [];
+  }
+
+  const asciiVocab = new Set();
+  const katakanaVocab = new Set();
+  const needAscii = candidates.some((c) => c.kind === 'ascii');
+  const needKata = candidates.some((c) => c.kind === 'katakana');
+
+  for (const rawHay of haystacks) {
+    const hay = preLowered ? String(rawHay || '') : String(rawHay || '').toLowerCase();
+    if (needAscii) {
+      for (const m of hay.matchAll(/[a-z][a-z0-9_.-]{4,}/g)) {
+        asciiVocab.add(m[0]);
+      }
+    }
+    if (needKata) {
+      for (const m of hay.matchAll(/[\u30a1-\u30f6ー]{4,}/g)) {
+        katakanaVocab.add(m[0]);
+      }
+    }
+  }
+
+  const existingLowers = new Set((features || []).map((f) => f.lower));
+  const added = [];
+  for (const cand of candidates) {
+    const vocab = cand.kind === 'ascii' ? asciiVocab : katakanaVocab;
+    let hits = 0;
+    for (const token of vocab) {
+      if (token === cand.lower || existingLowers.has(token)) continue;
+      if (Math.abs(token.length - cand.lower.length) > 1) continue;
+      if (!isDamerauLevenshteinAtMost1(cand.lower, token)) continue;
+      existingLowers.add(token);
+      added.push({
+        term: token,
+        lower: token,
+        kind: cand.kind,
+        isAlias: true,
+        derived: true,
+        baseWeight: Number((cand.baseWeight * 0.45).toFixed(3)),
+        generic: false,
+        genericAction: false,
+        ecosystem: ECOSYSTEM_TERMS.has(token),
+        boundaryRe: cand.kind === 'ascii' ? buildAsciiBoundaryRegex(token) : undefined,
+      });
+      hits += 1;
+      if (hits >= 3) break;
+    }
+  }
+  return added;
 }
 
 function buildAsciiBoundaryRegex(lowerNeedle) {
@@ -1125,15 +1250,25 @@ export function searchEpisodesRanked(
 
     const haystacks = prepared.map((p) => p.haystack);
     const idfByLower = computeFeatureIdf(features, haystacks, { preLowered: true });
+    let activeFeatures = features;
+    const typoFeatures = expandTypoFeaturesForCorpus(features, idfByLower, haystacks, {
+      preLowered: true,
+    });
+    if (typoFeatures.length > 0) {
+      const typoIdf = computeFeatureIdf(typoFeatures, haystacks, { preLowered: true });
+      for (const [k, v] of typoIdf.entries()) idfByLower.set(k, v);
+      activeFeatures = [...features, ...typoFeatures];
+    }
     if (idfByLower.size === 0) return [];
 
     const fieldWeights = { id: 2.2, title: 3.0, threadTitle: 2.0, tags: 2.6, topic: 1.2, body: 1.2 };
     const scored = [];
     for (const item of prepared) {
-      const match = scoreFieldsWithFeatures(features, item.lowerFields, fieldWeights, idfByLower, {
+      const match = scoreFieldsWithFeatures(activeFeatures, item.lowerFields, fieldWeights, idfByLower, {
         preLowered: true,
       });
       if (match.score <= 0) continue;
+      if (hasOnlyGenericActionMatches(match)) continue;
       const finalScore = match.score + match.matchedWeight * 0.8 * match.coverage;
       scored.push({
         id: String(item.row.id),
