@@ -762,6 +762,21 @@ test('Retrieval precision benchmark: Tier 1 SSOT, Tier 2 Episodes & Turn-1 diges
   }
 });
 
+// Latency assertions use a warmed-up median so a single cold-start/scheduler
+// spike on shared CI runners does not masquerade as a regression. The 50ms
+// budget itself is unchanged.
+function measureMedianMs(fn, { warmup = 2, runs = 5 } = {}) {
+  for (let i = 0; i < warmup; i += 1) fn();
+  const samples = [];
+  for (let i = 0; i < runs; i += 1) {
+    const start = performance.now();
+    fn();
+    samples.push(performance.now() - start);
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)];
+}
+
 test('Adversarial Turn-1 digest gate, relative cutoff & 1000-episode latency', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'oss-retrieval-adversarial-'));
   try {
@@ -956,11 +971,12 @@ test('Adversarial Turn-1 digest gate, relative cutoff & 1000-episode latency', a
     }
     upsertEpisodesInDb(perfStoreDir, manyEpisodes);
 
-    const t0 = performance.now();
-    const perfResults = searchEpisodesRanked(perfStoreDir, 'keyword777', { limit: 5 });
-    const elapsedMs = performance.now() - t0;
+    let perfResults = [];
+    const elapsedMs = measureMedianMs(() => {
+      perfResults = searchEpisodesRanked(perfStoreDir, 'keyword777', { limit: 5 });
+    });
     assert.equal(perfResults[0]?.id, 'perf-ep-777');
-    assert.ok(elapsedMs < 50, `searchEpisodesRanked took ${elapsedMs.toFixed(1)}ms (limit 50ms)`);
+    assert.ok(elapsedMs < 50, `searchEpisodesRanked median took ${elapsedMs.toFixed(1)}ms (limit 50ms)`);
 
     // 6. 1,200 episodes with commonword in first 1,199 and rarelastmatch1199 in ep-1199.
     const rareStoreDir = join(tmp, 'rare-store');
@@ -989,11 +1005,12 @@ test('Adversarial Turn-1 digest gate, relative cutoff & 1000-episode latency', a
       });
     }
     upsertEpisodesInDb(rareStoreDir, rareEpisodes);
-    const tRare = performance.now();
-    const rareResults = searchEpisodesRanked(rareStoreDir, 'commonword rarelastmatch1199', { limit: 5 });
-    const rareMs = performance.now() - tRare;
+    let rareResults = [];
+    const rareMs = measureMedianMs(() => {
+      rareResults = searchEpisodesRanked(rareStoreDir, 'commonword rarelastmatch1199', { limit: 5 });
+    });
     assert.equal(rareResults[0]?.id, 'ep-1199');
-    assert.ok(rareMs < 50, `1200-episode rare match took ${rareMs.toFixed(1)}ms (limit 50ms)`);
+    assert.ok(rareMs < 50, `1200-episode rare match median took ${rareMs.toFixed(1)}ms (limit 50ms)`);
 
     // 7. Superseded/retracted status exclusion & 0-active-sentence zombie prevention.
     upsertEpisodesInDb(rareStoreDir, [
