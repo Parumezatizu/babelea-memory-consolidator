@@ -83,7 +83,7 @@ const METHOD_DEFS = [
   },
   {
     key: 'phase1-v1.1-live',
-    label: 'Phase 1 v1.1 Live Deterministic (intra-thread supersede)',
+    label: 'Phase 1 v1.2 Live Deterministic (intra-thread supersede + unit normalization)',
     file: null,
     format: 'extractive-v2',
     cpuMetricsKey: null,
@@ -454,7 +454,7 @@ function main() {
   const liveStart = Date.now();
   const phase1V11LivePayload = {
     meta: {
-      mode: 'deterministic-v1.1-live',
+      mode: 'deterministic-v1.2-live',
       model: 'none',
       ms: null,
     },
@@ -528,7 +528,7 @@ function main() {
     // Update automatedAudit on comparison.json (strictly additive)
     if (compEntry) {
       compEntry.automatedAudit = {
-        auditorVersion: 'v2.1',
+        auditorVersion: 'v2.2',
         generatedBy: 'bench/rescore-all.mjs',
         v1_eval_spec: {
           misinformationCount: methods[def.key].conditions.v1_eval_spec.misinformationCount,
@@ -735,7 +735,7 @@ function main() {
       },
     },
     llmGenerationSource: 'archived_saved_outputs',
-    note: 'Local llama-server was not running during rescoring; all 4 legacy LLM outputs and Phase 2 hybrid LLM labels were loaded from bench/saved-outputs/. Phase 1 v1.1 extractDeterministic() was re-executed in memory and compared verbatim against bench/saved-outputs/phase1-deterministic.json (v1.0 archive, SHA-256 verified). The intentional intra-thread supersede differences on IDs 08, 09, 11, 12, 14 are recorded above without overwriting the v1.0 archive.',
+    note: `Local llama-server was not running during rescoring; all 4 legacy LLM outputs and Phase 2 hybrid LLM labels were loaded from bench/saved-outputs/. Phase 1 v1.2 extractDeterministic() was re-executed in memory and compared verbatim against bench/saved-outputs/phase1-deterministic.json (v1.0 archive, SHA-256 verified). The intentional intra-thread supersede differences on IDs ${diffIds.join(', ')} are recorded above without overwriting the v1.0 archive.`,
   };
 
   const output = {

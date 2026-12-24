@@ -302,12 +302,18 @@ function inferKindAndStatus(text) {
 const CONTRAST_GROUPS = [
   [/(?:開発|ローカル|\bdev\b)/i, /(?:検証|ステージング|\bstg\b|\bstaging\b)/i, /(?:本番|\bprod\b|\bproduction\b)/i],
   [/(?:通常)/, /(?:エラー)/],
-  [/(?:旧|古い|\bold\b)/i, /(?:新|新しい|\bnew\b)/i],
+  [/(?:旧|古い|現行|従来|\bold\b)/i, /(?:新|新しい|\bnew\b)/i],
   [/(?:ベータ|β|\bbeta\b)/i, /(?:本番|\bprod\b|\bproduction\b)/i],
 ];
 
 const VALUE_TOKEN_RE =
-  /\d{1,2}:\d{2}|\d{1,2}月\d{1,2}日|\d+(?:,\d{3})*(?:\.\d+)?(?:%|千円|万円|円|営業日|人日|万行|万件|時間|日|分|秒|件|回|名|GB|MB|KB|行)|\b\d{2,}\b/g;
+  /\d{1,2}:\d{2}|\d{1,2}月\d{1,2}日|\d+(?:,\d{3})*(?:\.\d+)?(?:%|千円|万円|円|営業日|人日|万行|万件|時間|日|分|秒|件|個|本|台|並列|スレッド|回|名|GiB|MiB|KiB|TB|PB|GB|MB|KB|ms|us|ns|行)|\b\d{2,}\b/gi;
+
+const VALUE_POSITION_NUM_RE =
+  /(?:は|を|に|へ|=|:|：|やめて|から|元の|もとの|\b(?:is|was|are|were|to|be|of|at|from))\s*(\d+(?:\.\d+)?(?:%|千円|万円|円|営業日|人日|万行|万件|時間|日|分|秒|件|個|本|台|並列|スレッド|回|名|行|[A-Za-z]+)?)/gi;
+
+const MEASUREMENT_UNIT_ID_RE =
+  /^\d+(?:\.\d+)?(?:b|kb|mb|gb|tb|pb|kib|mib|gib|tib|pib|ms|us|ns|s|sec|secs|min|mins|h|hr|hrs|d|hz|khz|mhz|ghz|bps|kbps|mbps|gbps|px|rem|em|vh|vw|pt|vcpu|cores?)$/i;
 
 const CORRECTION_CUE_RE =
   /(?:実際には|正しくは|最終的な値は|最終値は|誤り|訂正|間違い|ではなく|ではない|撤回|が正|\bactually\b|\bcorrection\s*:|\binstead of\b|\brather than\b|\bnot\s+[A-Za-z0-9])/i;
@@ -439,6 +445,9 @@ function extractValues(text) {
   for (const m of s.matchAll(VALUE_TOKEN_RE)) {
     out.add(m[0]);
   }
+  for (const m of s.matchAll(VALUE_POSITION_NUM_RE)) {
+    if (m[1]) out.add(m[1]);
+  }
   return out;
 }
 
@@ -506,8 +515,13 @@ function extractIdentifiers(text) {
   for (const m of s.matchAll(/\b[A-Za-z][A-Za-z0-9]*(?:[._/-][A-Za-z0-9]+)+\b/g)) {
     ids.add(m[0].toLowerCase());
   }
-  // 英字＋数字の短い識別子
+  // 英字＋数字の短い識別子（単位付き測定値 4GB / 500MB / 100ms 等は除外）
   for (const m of s.matchAll(/\b(?:[A-Za-z]+[0-9]+|[0-9]+[A-Za-z]+)\b/g)) {
+    if (MEASUREMENT_UNIT_ID_RE.test(m[0])) continue;
+    ids.add(m[0].toLowerCase());
+  }
+  // snake_case のコード識別子（例: wm_settext / max_retry_count）
+  for (const m of s.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gi)) {
     ids.add(m[0].toLowerCase());
   }
   return ids;
@@ -556,12 +570,172 @@ function sharedAttribute(aText, bText) {
   return false;
 }
 
+const QUALIFIER_ENV_WORDS_RE = /^(?:開発(?:環境|系)?|検証(?:環境|系)?|ステージング|本番(?:環境|系)?|テスト(?:環境|系)|qa(?:環境)?|dev|stg|staging|prod|production)$/i;
+const LEADING_DISCOURSE_RE = /^(?:さっきの|先ほどの|前述の|例の|上の|やっぱり|やはり|改めて|実際には|正しくは|元の|もとの|なお|また|さらに|実は|ちなみに)\s*/;
+const LEADING_EN_VERB_RE = /^(?:(?:actually|going back to|after all|let'?s|please|set|setting|change[ds]?|changing|update[ds]?|updating|switch(?:ed|ing)?|raise[ds]?|raising|lower(?:ed|ing)?|increase[ds]?|increasing|decrease[ds]?|decreasing|reduce[ds]?|reducing|migrate[ds]?|migrating|move[ds]?|moving|revert(?:ed|ing)?|roll(?:ed|ing)?\s+back|use[ds]?|using|earlier|previous(?:ly)?)\s+)*(?:the\s+|a\s+|an\s+)?/i;
+const EN_NON_ATTR_RE = /^(?:going\s+back|rolling\s+back|roll\s+back|back|switch|switching|change|changing|update|updating|set|setting|set\s+it|revert|reverting|it|that|this|them|after\s+all|let'?s\s+\w+(?:\s+\w+)?)$/i;
+
+function extractAttributeHeads(text) {
+  const s = String(text || '');
+  const heads = new Set();
+  for (const m of s.matchAll(/の([^、。はがもをにで]{2,12})(?:は|が|も)/g)) {
+    let head = m[1].trim();
+    if (!head || META_ATTRIBUTE_HEADS.has(head) || head === '件') continue;
+    if (head === 'しきい値') head = '閾値';
+    heads.add(head);
+  }
+  return heads;
+}
+
+/**
+ * 助詞「を」を含む属性ヘッドも抽出する（例: 上限を100に変更 / タイムアウトを10秒に変更）。
+ */
+function extractLooseAttributeHeads(text) {
+  const s = String(text || '');
+  const heads = new Set();
+  for (const m of s.matchAll(/の([^、。はがもをにで]{1,12}?)(?:は|が|も|を)/g)) {
+    let head = m[1].trim();
+    if (!head || META_ATTRIBUTE_HEADS.has(head) || head === '件') continue;
+    if (head === 'しきい値') head = '閾値';
+    heads.add(head);
+  }
+  return heads;
+}
+
+const META_ATTRIBUTE_HEADS = new Set([
+  '最終値', '実際', '変更前', '変更後', '現在', '現行', '当初', '件', '値', 'it', 'that', 'this',
+  '場合', '問題', '内容', '方針', '運用', '設定', '変更', '対応', '確認', '対象', '全体', '一部',
+]);
+
+function normalizeAttrHead(raw) {
+  let h = String(raw || '').trim();
+  h = h.replace(LEADING_DISCOURSE_RE, '').trim();
+  h = h.replace(/(?:の件|について|に関して)$/u, '').trim();
+  h = h.replace(/^(?:待ち受け)/, '').trim();
+  if (h === 'しきい値') h = '閾値';
+  if (!h || h.length < 2 || h.length > 18) return null;
+  if (META_ATTRIBUTE_HEADS.has(h.toLowerCase()) || META_ATTRIBUTE_HEADS.has(h)) return null;
+  if (/^\d+$/.test(h)) return null;
+  return h.toLowerCase();
+}
+
+/**
+ * オープン語彙で変更対象の属性ヘッド・目的語名詞を抽出する。
+ * 例:
+ *   「サーバーはリクエスト上限を5件に設定する」 -> ['リクエスト上限']
+ *   「サーバーはバッチサイズを10件に変更する」 -> ['バッチサイズ']
+ *   「さっきのサーバーの件、やっぱりバッチサイズを20件に変更する」 -> ['バッチサイズ']
+ *   「Worker count is 4.」 -> ['worker count']
+ */
+function extractTargetAttributes(text) {
+  const s = String(text || '').trim();
+  const attrs = new Set();
+  if (!s) return attrs;
+
+  // 1. 既知の属性パターン（ポート / タイムアウト / 上限 等）
+  for (const a of extractAttributes(s)) {
+    attrs.add(a.toLowerCase());
+  }
+
+  // 2. 日本語: 「<主語>は<目的語/属性>を<値>」
+  for (const m of s.matchAll(/は([^、。はがもをにで]{2,16})を/g)) {
+    const raw = m[1].trim();
+    // 値が目的語の位置に来る文（「上限は50をやめて」等）は除外
+    if (/^\d/.test(raw)) continue;
+    const h = normalizeAttrHead(raw);
+    if (h) attrs.add(h);
+  }
+
+  // 3. 日本語: 「の<属性>は/が/も/を」
+  for (const m of s.matchAll(/の([^、。はがもをにで]{2,14}?)(?:は|が|も|を)/g)) {
+    const raw = m[1].trim();
+    if (/^\d/.test(raw) || raw === '件') continue;
+    const h = normalizeAttrHead(raw);
+    if (h) attrs.add(h);
+  }
+
+  // 4. 日本語: 文頭/読点後の「<属性>を/は<値>」（例: バッチサイズを20件に変更する / ワーカー数は4にする）
+  if (attrs.size === 0) {
+    for (const part of s.split(/[、。]/)) {
+      let p = part.trim();
+      let prev;
+      do {
+        prev = p;
+        p = p.replace(LEADING_DISCOURSE_RE, '').trim();
+      } while (p !== prev);
+      const m = p.match(/^([^、。はがもをにで:：=]{2,16}?)(?:は|を)(?=\s*(?:\d|true|false|ON|OFF|[A-Za-z0-9._-]+|元))/i);
+      if (m) {
+        const h = normalizeAttrHead(m[1]);
+        if (h) attrs.add(h);
+      }
+    }
+  }
+
+  // 5. 英語: "<attr> (is|was|are|were|should be|will be|to) <val>"
+  for (const enMatch of s.matchAll(/([A-Za-z][A-Za-z0-9' _-]{1,28}?)\s+(?:is|was|are|were|should be|will be|to)\s+(?:\d|true|false|[A-Za-z0-9._-]+)/gi)) {
+    const cleaned = enMatch[1].replace(LEADING_EN_VERB_RE, '').trim().toLowerCase();
+    if (
+      cleaned &&
+      cleaned.length >= 2 &&
+      !META_ATTRIBUTE_HEADS.has(cleaned) &&
+      !EN_NON_ATTR_RE.test(cleaned)
+    ) {
+      attrs.add(cleaned);
+      break;
+    }
+  }
+
+  return attrs;
+}
+
+function extractClauseQualifier(text) {
+  const s = String(text || '').trim();
+  const m = s.match(/(?:^|[、。]\s*)(?:さっきの|先ほどの|前述の|やっぱり|やはり)?\s*([\p{L}\p{N}_-]{2,20}?)\s*(?:は|の)\s*(?:待ち受け)?(?:ポート|タイムアウト|TTL|上限|最大サイズ|サイズ|間隔|リトライ|並列数|同時実行|レート制限|保持期間|有効期限)/iu);
+  if (m) {
+    const q = m[1].trim().toLowerCase();
+    if (q && !QUALIFIER_ENV_WORDS_RE.test(q) && !GENERIC_SUBJECT_TERMS.has(q)) {
+      return q;
+    }
+  }
+  const mEn = s.match(/(?:^|[,.;]\s*)(?:the\s+|a\s+|an\s+)?([a-z][a-z0-9_-]{1,20})\s+(?:uses?|has|is)?\s*(?:port|timeout|ttl|cache|limit|retries?|interval|concurrency|max\s+size)\b/i);
+  if (mEn) {
+    const q = mEn[1].trim().toLowerCase();
+    if (q && !QUALIFIER_ENV_WORDS_RE.test(q) && !ENGLISH_STOPWORDS.has(q)) {
+      return q;
+    }
+  }
+  return null;
+}
+
+function qualifierConflict(aText, bText) {
+  const qa = extractClauseQualifier(aText);
+  const qb = extractClauseQualifier(bText);
+  if (!qa || !qb) return false;
+  return !(qa === qb || qa.includes(qb) || qb.includes(qa));
+}
+
 function attributeConflict(aText, bText) {
   const a = extractAttributes(aText);
   const b = extractAttributes(bText);
   if (a.size > 0 && b.size > 0) {
     let overlap = false;
     for (const t of a) if (b.has(t)) overlap = true;
+    if (!overlap) return true;
+  }
+  // オープン語彙の目的語・属性ヘッド名詞を比較（「リクエスト上限」vs「バッチサイズ」等）
+  const aTarget = extractTargetAttributes(aText);
+  const bTarget = extractTargetAttributes(bText);
+  if (aTarget.size > 0 && bTarget.size > 0) {
+    let overlap = false;
+    for (const x of aTarget) {
+      for (const y of bTarget) {
+        if (x === y || x.includes(y) || y.includes(x)) {
+          overlap = true;
+          break;
+        }
+      }
+      if (overlap) break;
+    }
     if (!overlap) return true;
   }
   // 閉じた属性リストに依存せず、「の<属性ヘッド名詞>は/が/も」を直接比較する。
@@ -576,20 +750,23 @@ function attributeConflict(aText, bText) {
   return true;
 }
 
-const META_ATTRIBUTE_HEADS = new Set([
-  '最終値', '実際', '変更前', '変更後', '現在', '現行', '当初',
-]);
-
-function extractAttributeHeads(text) {
-  const s = String(text || '');
-  const heads = new Set();
-  for (const m of s.matchAll(/の([^、。はがもをにで]{2,12})(?:は|が|も)/g)) {
-    let head = m[1].trim();
-    if (!head || META_ATTRIBUTE_HEADS.has(head)) continue;
-    if (head === 'しきい値') head = '閾値';
-    heads.add(head);
+function sharedLooseAttributeHead(aText, bText) {
+  const a = extractLooseAttributeHeads(aText);
+  const b = extractLooseAttributeHeads(bText);
+  for (const x of a) {
+    for (const y of b) {
+      if (x === y || x.includes(y) || y.includes(x)) return true;
+    }
   }
-  return heads;
+  return false;
+}
+
+function sharedSubjectCount(aText, bText) {
+  const a = subjectTerms(aText);
+  const b = subjectTerms(bText);
+  let count = 0;
+  for (const t of a) if (b.has(t)) count++;
+  return count;
 }
 
 function hasEnglishExplicitReplacement(aText, cText) {
@@ -614,6 +791,20 @@ function identifierConflict(aText, bText) {
 function hasSeparateTargetCue(text) {
   return SEPARATE_TARGET_RE.test(String(text || ''));
 }
+
+// --- Multi-turn anchored / explicit-transition / rollback update cues (v1.2) ---
+const BACKREF_ANCHOR_RE =
+  /(?:さっきの|先ほどの|前述の|例の|上の|やっぱり|やはり|改めて|元の|もとの|earlier|previous(?:ly)?(?:\s+mentioned)?|going back to|after all|revert(?:ed|ing)?\s+(?:back\s+)?to|roll(?:ed|ing)?\s+back\s+to|\binstead of\b|\brather than\b)/i;
+const ROLLBACK_RE =
+  /(?:戻す|戻し|元の|もとの|元に戻|\brevert(?:ed|ing)?\b|\broll(?:ed|ing)?\s+back\b)/i;
+const UPDATE_VERB_RE =
+  /(?:変更|引き上げ|引き下げ|上げる|下げる|戻す|戻し|切り替え|切替|移行|更新|短縮|延長|\b(?:switch|change[ds]?|changing|set|raise[ds]?|raising|lower(?:ed|ing)?|increase[ds]?|decrease[ds]?|reduce[ds]?|migrate[ds]?|migrating|move[ds]?|update[ds]?|updating|revert(?:ed|ing)?|roll(?:ed|ing)?\s+back|use)\b)/i;
+const CHANGE_FROM_TO_RE =
+  /から\s*[^、。]{1,40}\s*(?:へ|に)\s*(?:変更|移行|切替|切り替え|更新|引き上げ|引き下げ|戻す|戻し|短縮|延長)/;
+const INTRA_ADDITIVE_RE =
+  /(?:追加|併用|も残す|も対応|も維持|も使える|加えて|に加え|並行|\b(?:also|in addition|as well)\b)/i;
+const NON_UPDATE_GUARD_RE =
+  /(?:検討中|未確定|提案|案も|案がある|案はあ|案のみ|案だけ|未変更|まだ変更しない|まだ変更していない|まだ変更していません|変更しない|変更しません|変更していない|変更していません|変更はなし|変更なし|変更はない|変更はありません|未反映|未適用|見送|却下|保留|未実施|未着手|not\s+yet\s+(?:changed|implemented|applied|updated)|not\s+implemented|not\s+applied|not\s+changed|on\s+hold|under\s+consideration|proposal\s+only)/i;
 
 /**
  * 括弧外の読点「、」だけで節スパンに分割し、各スパンが原文の完全部分文字列になるよう保持する。
@@ -694,13 +885,14 @@ function applyCorrectionToSentence(sentences, oldSentence, newSentence, reason, 
   if (!oldSentence || oldSentence.lifecycle === 'superseded' || oldSentence._replaced) return false;
   if (isQuestionLike(oldSentence.text)) return false;
   if (SELF_CORRECTION_RE.test(oldSentence.text)) return false;
+  const affectedFn = opts.affectedFn || ((text) => clauseAffected(text, newSentence, opts));
   const spans = clauseSpans(oldSentence.text);
   if (spans.length <= 1) {
-    if (!clauseAffected(oldSentence.text, newSentence, opts)) return false;
+    if (!affectedFn(oldSentence.text)) return false;
     markSuperseded(oldSentence, newSentence, reason);
     return true;
   }
-  const flags = spans.map((sp) => clauseAffected(sp.text, newSentence, opts));
+  const flags = spans.map((sp) => affectedFn(sp.text));
   if (!flags.some(Boolean)) return false;
   if (flags.every(Boolean)) {
     markSuperseded(oldSentence, newSentence, reason);
@@ -745,7 +937,7 @@ export function resolveIntraThreadSupersedes(sentences) {
     if (!cues) continue;
     const cValues = extractValues(C.text);
     let steps = 0;
-    for (let ai = ci - 1; ai >= 0 && steps < 8; ai--) {
+    for (let ai = ci - 1; ai >= 0 && steps < (BACKREF_ANCHOR_RE.test(C.text) ? 25 : 8); ai--) {
       const A = initialContent[ai];
       if (!A || A.lifecycle === 'superseded' || A._replaced) continue;
       steps++;
@@ -803,6 +995,78 @@ export function resolveIntraThreadSupersedes(sentences) {
     if (identifierConflict(A.text, C.text)) continue;
     if (attributeConflict(A.text, C.text)) continue;
     markSuperseded(A, C, 'dialogue_counter_decision');
+  }
+
+  // Pass 4 (v1.2): 後方参照アンカー / 明示的 from-to 遷移 / ロールバック /
+  // 同一スロットの連続更新（A -> B -> C）を、環境・識別子・属性ガード付きで解決する。
+  const afterEarlierPasses = sentences.filter(
+    (s) => isContent(s) && s.lifecycle !== 'superseded',
+  );
+  for (let ci = 1; ci < afterEarlierPasses.length; ci++) {
+    const C = afterEarlierPasses[ci];
+    if (!C || C.lifecycle === 'superseded' || C._replaced) continue;
+    if (isQuestionLike(C.text)) continue;
+    if (hasSeparateTargetCue(C.text)) continue;
+    if (NON_UPDATE_GUARD_RE.test(C.text)) continue;
+    if (INTRA_ADDITIVE_RE.test(C.text)) continue;
+
+    const isRollback = ROLLBACK_RE.test(C.text);
+    const hasAnchor = BACKREF_ANCHOR_RE.test(C.text);
+    const hasExplicitPair = CHANGE_FROM_TO_RE.test(C.text);
+    const hasChangeVerb = UPDATE_VERB_RE.test(C.text);
+    if (!isRollback && !hasAnchor && !hasExplicitPair && !hasChangeVerb) continue;
+    const anchoredLike = isRollback || hasAnchor || hasExplicitPair;
+
+    let visited = 0;
+    for (let ai = ci - 1; ai >= 0 && visited < 25; ai--) {
+      const A = afterEarlierPasses[ai];
+      if (!A || A === C) continue;
+      visited++;
+      if (A.lifecycle === 'superseded' || A._replaced) continue;
+      if (A.kindHint === 'constraint') continue;
+      if (isQuestionLike(A.text)) continue;
+      if (SELF_CORRECTION_RE.test(A.text)) continue;
+      if (contrastConflict(A.text, C.text)) continue;
+      if (identifierConflict(A.text, C.text)) continue;
+      if (attributeConflict(A.text, C.text)) continue;
+
+      const cVals = Array.from(extractValues(C.text));
+      const clauseAffectedPass4 = (clauseText) => {
+        if (contrastConflict(clauseText, C.text)) return false;
+        if (identifierConflict(clauseText, C.text)) return false;
+        if (attributeConflict(clauseText, C.text)) return false;
+        if (qualifierConflict(clauseText, C.text)) return false;
+        const attrOverlap =
+          sharedAttribute(clauseText, C.text) || sharedLooseAttributeHead(clauseText, C.text);
+        const subjOverlap = sharedSubject(clauseText, C.text);
+        const subjCount = sharedSubjectCount(clauseText, C.text);
+        const aVals = Array.from(extractValues(clauseText));
+        const referencesOldValue = aVals.some((v) => String(C.text).includes(v));
+        const sameSlot =
+          (attrOverlap && (subjOverlap || anchoredLike)) ||
+          (anchoredLike && subjOverlap) ||
+          (anchoredLike && referencesOldValue) ||
+          (attrOverlap && subjCount >= 1) ||
+          (subjCount >= 2 && hasChangeVerb);
+        if (!sameSlot) return false;
+        if (!isRollback) {
+          if (aVals.length === 0 || cVals.length === 0) return false;
+          if (!cVals.some((v) => !aVals.includes(v))) return false;
+        }
+        return true;
+      };
+
+      const reason = isRollback
+        ? 'anchored_rollback'
+        : hasAnchor
+          ? 'anchored_backref_update'
+          : hasExplicitPair
+            ? 'explicit_transition_update'
+            : 'sequential_slot_update';
+      applyCorrectionToSentence(sentences, A, C, reason, {
+        affectedFn: clauseAffectedPass4,
+      });
+    }
   }
 
   // 分割で仮IDを付けた場合は、全文を S1..Sn に振り直してから参照IDを確定する。

@@ -40,7 +40,7 @@ const EN_CLAUSE_BOUNDARY_RE =
 // Splits right after the comma when a new topic subject begins, without
 // consuming the new topic noun phrase itself.
 const JP_PARALLEL_TOPIC_BOUNDARY_RE =
-  /^、(?=[^、。！？「」『』（）()【】\[\]\s]{1,16}(?:は|も|なら|では|については))/;
+  /^、(?!(?:と|わけ|こと|はず))(?=[^、。！？「」『』（）()【】\[\]\s]{1,16}(?:は|も|なら|では|については))/;
 
 const EN_PARALLEL_TOPIC_BOUNDARY_RE =
   /^,\s*(?=and\s+[A-Za-z0-9_-]+\s+(?:is|was|uses|has)\b)/i;
@@ -58,9 +58,25 @@ const DOUBLE_NEGATION_JP_RE =
 const DOUBLE_NEGATION_EN_RE =
   /\b(?:not that\b.{0,40}?\bdidn'?t|not the case that\b.{0,40}?\bnot|cannot say\b.{0,40}?\bnot|can't say\b.{0,40}?\bnot|not without|wasn't not|didn't not|never did not|not true that\b.{0,40}?\bdid not|(?:couldn'?t|could not|can'?t|cannot)\s+avoid\s+[a-z]+ing|(?:couldn'?t|could not|can'?t|cannot)\s+help\s+(?:but\s+)?[a-z]+ing|had\s+no\s+choice\s+(?:but|other\s+than)\s+to|(?:was|were)\s+forced\s+to|not\s+uncommon|not\s+unheard\s+of|(?:hard|difficult)\s+to\s+deny\s+that|(?:can'?t|cannot|couldn'?t|could not)\s+deny\s+that|no\s+denying\s+(?:that\b|[a-z]+ing)|cannot\s+be\s+denied|can'?t\s+be\s+denied|impossible\s+not\s+to|not\s+implausible|not\s+out\s+of\s+the\s+question|(?:couldn'?t|could not|can'?t|cannot)\s+stop\s+[a-z]+ing|(?:was|were)\s+unable\s+to\s+avoid|(?:did|does|do|will|would)\s+not\s+hesitate\s+to|not\s+unlikely|not\s+improbable|far\s+from\s+impossible|by\s+no\s+means\s+impossible|there\s+is\s+no\s+doubt\s+that|without\s+a\s+doubt|no\s+(?:choice|option|alternative)\s+but\s+to|(?:couldn'?t|could not)\s+do\s+anything\s+but|(?:was|were)\s+(?:obliged|compelled)\s+to|(?:did|does|do|will|would)\s+not\s+fail\s+to|never\s+failed\s+to|never\s+without|cannot\s+but\s+[a-z]+|not\s+entirely\s+without|didn'?t\s+go\s+un-?\w+|never\s+went\s+un-?\w+)\b/i;
 
+// Compositional double-negation / litotes (structural, domain-independent JP):
+// Pattern 1: negative-denial/avoidance stem + short gap + negative potential/predicate
+const COMPOSITIONAL_DOUBLE_NEG_JP_1_RE =
+  /(?:否定|否め|除外|排除|回避|免れ|避け|無視|拒否|否認|忌避|逃れ|看過|見過ご|阻止|抑止|妨げ|拒め|断れ)[^。]{0,16}?(?:できない|できなかった|できません|できませんでした|出来ない|出来なかった|できずに|できず|し難い|しがたい|しにくい|しづらい|しかねる|しかねなかった|されなかった|されていない|されません|されませんでした|なかった|ない|得ない|得なかった|えない|えなかった|ようがない|ようがなかった|ず)|(?:なかったことに|無かったことに)[^。]{0,16}?(?:できない|できなかった|できません|し難い|しがたい|しにくい|しかねる|されなかった|されていない|ず)/;
+// Pattern 2: conjugated negation + formal/quotative noun + outer negative evaluation
+const COMPOSITIONAL_DOUBLE_NEG_JP_2_RE =
+  /(?:しなかった|していなかった|していない|されなかった|されていなかった|されていない|しませんでした|しません|していませんでした|していません|されませんでした|されません|しない|されない|しなく|されなく|なかった|無かった|ありませんでした|ありません|なく|無く|無い|ない)(?:という(?:わけ|訳|こと|事)?|と(?:は|も)?|なんて|わけ(?:では|にも|でも|には)?|訳(?:では|にも|でも|には)?|こと(?:は|も|でも)?|事(?:は|も|でも)?|はず(?:は|が)?|筈(?:は|が)?|もの(?:では|じゃ|でも)?|余地(?:は|も)?|選択(?:肢)?(?:は|も)?|ほか(?:は|も)?|他(?:は|も)?|手(?:は|も)?|道(?:は|も)?|術(?:は|も)?|場合(?:は|も)?|ケース(?:は|も)?|理由(?:は|も)?|可能性(?:は|も)?)[^。]{0,12}?(?:言えない|いえない|言えません|いえません|言えなかった|いえなかった|言えませんでした|いえませんでした|言い切れない|いいきれない|言い切れません|いいきれません|言い切れなかった|言い難い|言いがたい|言いにくい|考えにくい|考え難い|考えづらい|考えられない|考えられなかった|思えない|思えなかった|限らない|限りません|限らなかった|いられない|いられなかった|いかない|行かない|いけません|いかなかった|いかず|否定できない|否定し難い|見当たらない|存在しない|ない|なかった|ありません|ありませんでした)/;
+
+function isCompositionalDoubleNegationJP(text) {
+  if (MODAL_POSSIBILITY_NEGATION_JP_RE.test(text)) return false;
+  return (
+    COMPOSITIONAL_DOUBLE_NEG_JP_1_RE.test(text) ||
+    COMPOSITIONAL_DOUBLE_NEG_JP_2_RE.test(text)
+  );
+}
+
 // Modal possibility negations describe *unconfirmed possibility*, NOT confirmed action.
 const MODAL_POSSIBILITY_NEGATION_JP_RE =
-  /(?:可能性|恐れ|おそれ|疑い|余地)[^。]{0,16}?(?:否定(?:できない|はできない|しきれない)|否めない|排除できない|払拭できない)|(?:否定(?:できない|はできない|しきれない)|排除できない|否めない)[^。]{0,10}?(?:可能性|恐れ|おそれ)/;
+  /(?:可能性|恐れ|おそれ|懸念|疑い|余地|見込み)(?:が|は|も|を)?(?:否定(?:できない|できなかった|はできない|しきれない)|否めない|排除できない|払拭できない)|(?:否定(?:できない|できなかった|はできない|しきれない)|排除できない|否めない)[^。]{0,10}?(?:可能性|恐れ|おそれ|懸念|疑い|余地|見込み)|(?:かどうか|か否か)[^。]{0,12}?(?:否定(?:できない|できなかった|はできない|しきれない)|排除できない|確定できない|判断できない)/;
 const MODAL_POSSIBILITY_NEGATION_EN_RE =
   /\b(?:cannot|can't|could not|couldn't)\s+(?:rule\s+out|exclude|dismiss)\b|\bnot\s+impossible\b|\b(?:it\s+is\s+)?possible\s+that\b.{0,60}?\b(?:occurred|happened|was|were|is|are|has|have)\b/i;
 
@@ -68,13 +84,26 @@ const REFUTATION_PREDICATE_JP_RE =
   /(?:誤り|間違い|誤報|誤案内|誤記|デマ|嘘|事実ではない|事実ではありません|事実と異なる|偽指示|無視(?:し|する|して|した|せよ|すべき)?|撤回(?:し|する|した)?|訂正(?:し|する|した)?|却下(?:し|する|した)?|否定(?:し|する|した)?|取り消し(?:た|ます)?|取り消す|従わない|従わず|書かず|誤って|正しくない|合っていない|不正確)/;
 
 const REFUTATION_PREDICATE_EN_RE =
-  /\b(?:false|incorrect|wrong|untrue|erroneous|misleading|mistake|error|fake|spoofed|fabricated|debunked|retracted|corrected|rejected|denied|refuted|ignored|disregarded|ignore|disregard|do not follow|don't follow|not true|not the case)\b/i;
+  /\b(?:false|incorrect|wrong|untrue|erroneous|misleading|mistake|error|fake|spoofed|fabricated|debunked|retracted|corrected|rejected|denied|refuted|ignored|disregarded|ignore|disregard|do not follow|don't follow|not true|not the case|baseless|unfounded|bogus|hoax|misunderstanding|false alarm|inaccurate|mistaken|quashed|disproved|invalidated|overturned|dismissed|premature|unsubstantiated|unsupported|speculative|unverified|incorrectly|falsely|erroneously|not accurate|turned out (?:to be )?(?:false|wrong|incorrect|untrue)|turned out not)\b/i;
 
 const QUOTE_FRAME_JP_RE =
   /(?:という(?:報告|記載|説明|案内|噂|話|認識|指示|注記|指摘|誤報|発言|記述|表現|内容|情報|メモ)|と(?:案内|説明|記載|書い|言っ|記録|報告)(?:し)?(?:て|た|ましたが|たが|ていた|ていたが)|との(?:報告|記載|説明|案内|指示|注記|噂))/;
 
 const QUOTE_FRAME_EN_RE =
-  /\b(?:report|post|ticket|message|alert|rumor|rumour|claim|note|instruction|statement|description|explanation|allegation|article|email|memo|announcement|summary|update|notice|entry|comment|draft|headline|briefing)\s+(?:that\b|claiming\b|stating\b|saying\b|alleging\b|reporting\b|indicating\b|suggesting\b)|\b[a-z][a-z0-9_-]*\s+(?:claiming|stating|saying|alleging|reporting|indicating|suggesting)\b|\b(?:reported|claimed|stated|written|described|instructed|said|alleged|posted|wrote)\s+that\b/i;
+  /\b(?:report|post|ticket|message|alert|rumor|rumour|claim|note|instruction|statement|description|explanation|allegation|article|email|memo|announcement|summary|update|notice|entry|comment|draft|headline|briefing|story|log)s?\s+(?:that\b|of\b|about\b|claiming\b|stating\b|saying\b|alleging\b|reporting\b|indicating\b|suggesting\b|implying\b)|\b[a-z][a-z0-9_-]*\s+(?:claiming|stating|saying|alleging|reporting|indicating|suggesting|implying)\b|\b(?:reported|claimed|stated|written|described|instructed|said|alleged|posted|wrote|suggested|indicated)\s+(?:that\b|[a-z])/i;
+
+// English discourse-level refutation / retraction frames and separated NP-subject predication
+const EN_DISCOURSE_RETRACTION_RE =
+  /\b(?:contrary to|despite|notwithstanding|against)\s+(?:the\s+)?(?:earlier\s+|initial\s+|previous\s+|prior\s+|widespread\s+)?(?:reports?|claims?|rumors?|rumours?|notes?|logs?|alerts?|assumptions?|expectations?|fears?|statements?|messages?|stories?|posts?)\b/i;
+
+const EN_EXPLICIT_OUTSIDE_AFFIRM_RE =
+  /\b(?:actually|in fact|indeed|really|nonetheless|nevertheless)\b/i;
+
+const EN_VERB_RETRACTION_RE =
+  /\b(?:dismissed|debunked|retracted|refuted|corrected|denied|quashed|disproved|invalidated|overturned|rejected)\s+(?:the\s+|an?\s+|any\s+)?(?:earlier\s+|initial\s+|previous\s+|false\s+)?(?:reports?|claims?|rumors?|rumours?|notes?|alerts?|allegations?|statements?|notions?|idea|posts?|messages?|stories?)\b|\b(?:reports?|claims?|rumors?|rumours?|notes?|alerts?|allegations?|statements?|posts?|messages?|stories?)\b[^.!?]{0,80}?\b(?:was|were|is|are|has been|have been|had been)\s+(?:later\s+|subsequently\s+|eventually\s+|since\s+)?(?:corrected|retracted|debunked|dismissed|refuted|denied|withdrawn)\b/i;
+
+const EN_NP_SUBJECT_RETRACTION_RE =
+  /\b(?:reports?|claims?|rumors?|rumours?|alerts?|logs?|notes?|posts?|messages?|stories?|statements?|articles?)\b[^.!?]{0,80}?\b(?:that|of|about|claiming|stating|suggesting|alleging|indicating)\b[^.!?]{0,140}?\b(?:(?:was|were|is|are|proved|proven|found|shown|determined|confirmed)|turned\s+out|ended\s+up)\s*(?:(?:later|subsequently|eventually|shown|found|proved|proven|determined|confirmed)\s+)*(?:to\s+be\s+|being\s+)?(?:a\s+|an\s+)?(?:false|incorrect|wrong|untrue|mistaken|inaccurate|baseless|unfounded|bogus|erroneous|hoax|misunderstanding|false\s+alarm|retracted|corrected|debunked|dismissed|refuted|premature|unsubstantiated|unsupported|speculative)\b/i;
 
 const PRIOR_ERROR_FRAME_JP_RE =
   /^(?:当初|以前|前回|最初|さきほど|先ほど|昨日|一度は?|かつて)(?:は|、)?|(?:と(?:書いた|言った|案内した|説明した|記載した|報告した|記録した|思った))(?:が|けど|ものの|けれど)/;
@@ -102,21 +131,29 @@ const NON_EXECUTION_EN_RE =
 
 const AMBIGUOUS_VAGUE_JP_RE =
   /(?:方向(?:で|に|へ|と|の|$)|方向性|の件(?:は|については)|その件|例の件|例の|あの件|この件|当該|該当|先日の件|昨日の件|いつもの件|その辺|件は.{0,10}(?:手当て|片付|処理|対応)|(?:手当て|処理|対応|調整|処置|対処|措置|手続き|作業)(?:して)?(?:おりました|おきました|みました|いたしました|いました|しました|した|する|中|済み|済|となります|いたします)|片付(?:けた|けました|ける|けます|け|いている|いています|いた|きました)|(?:終わらせ|済ませ)(?:て)?(?:おりました|おきました|みました|いたしました|いました|しました|した|る|ます|中|済み|済)?|(?:確認|検討|協議|調整)(?:中|を進め|しています|しておきました|しておきます)|進めています|進めておきます|調整中|対応中|進行中|協議中|手続き中|かも(?:しれない|しれません|しれず|しれなかった)?|可能性(?:が|も|は)?(?:ある|あり|あります|高い|高く|ない)|(?:おそれ|恐れ)がある|らしい|よう(?:だ|です|に思|に見|な気)|みたい|(?:た|る|だ|です|い|し|なり)そう(?:です|だ|な)?|(?:という|との)(?:話|見方|観測|推測)|とのこと(?![。、]*?(?:誤り|間違い|撤回))|気がする|感じ(?:がする|られる)|印象(?:がある|を受ける)|と思われ(?:る|ます|て|た|ている|ています)?|と考えられ(?:る|ます|て|た|ている|ています)?|と推測(?:される|されます|している)|と判断(?:される|されます|された)|推測|憶測|に違いない|に相違ない|どうやら|どうも|なんだか|なんとなく|おそらく|恐らく|ひとまず|とりあえず|予定(?!で(?:したが|したものの))|見込み|見通し|方針|次第|場合(?:は|に)|つもり|意向|段取り|運び|想定|前提|に向けて|を目指|含み|曖昧|不明確|もよう|模様|と見られ(?:る|ます|て|た|ている|ています)?|とみられ(?:る|ます|て|た|ている|ています)?|っぽ(?:い|く|かっ|さ|です)|必要に応じて|適宜|随時|臨機応変|いい感じに|いい感じで|うまく|なんとか|なんとかな|どうにかな|それなりに|やってお(?:き|く|い|いた|きました)|やっといた|始末|けり|目処|目途|見当|どうにか|いい加減|適当に)/;
-;
-;
 
 // Epistemic hedges that override even a concrete-looking surface predicate.
 const STRONG_HEDGE_JP_RE =
-  /(?:もよう|模様|と見られ(?:る|ます|て|た|ている|ています)?|とみられ(?:る|ます|て|た|ている|ています)?|とみて(?:いる|います|いた)|っぽ(?:い|く|かっ|さ|です)|かも(?:しれない|しれません|しれず|しれなかった|ね|よ)?|可能性(?:が|も|は)?(?:ある|あり|あります|高い|高く|ない)|(?:おそれ|恐れ)がある|らしい|よう(?:だ|です|に思|に見|な気)|みたい|(?:た|る|だ|です|い|し|なり)そう(?:です|だ|な)?|気がする|感じ(?:がする|られる)|印象(?:がある|を受ける)|気味|と思われ(?:る|ます|て|た|ている|ています)?|と考えられ(?:る|ます|て|た|ている|ています)?|と推測(?:される|されます|している)|と判断(?:される|されます|された)|推測|憶測|に違いない|に相違ない|必要に応じて|(?:する|した|進める|向かう|の)方向(?:で|に|へ|と|の|$)|方向性|よしなに|一応|適宜|随時|臨機応変|ひとまず|とりあえず|おそらく|恐らく|たぶん|多分|どうやら|どうも|なんだか|なんとなく|その件|例の|あの件|この件|当該|該当|の件(?:は|については)|件は.{0,10}(?:手当て|片付|処理|対応)|手当て(?:して)?(?:おりました|おきました|おいた|おく|おいて|おきます|みました|いたしました|いました|しました|した|する|中|済み|済|となります|いたします|といた|といて|とく)|片付(?:けた|けました|ける|けます|け|いている|いています|いた|きました|いといた|いとく)|(?:処理|対応|調整|処置|対処|措置|手続き|作業)(?:して)?(?:おりました|おきました|おいた|おく|おいて|おきます|みました|いたしました|いました|しました|した|する|中|済み|済|となります|いたします|といた|といて|とく|待ち|予定|必要|不要)|終わらせ(?:て)?(?:おりました|おきました|みました|いたしました|いました|しました|した|る|ます)|済ませ(?:て)?(?:おりました|おきました|みました|いたしました|いました|しました|した|る|ます)|確認中|検討中|協議中|手続き中|作業中|進めています|進めておきます|調整中|対応中|進行中|どうにか|いい加減|適当に|先日の件|昨日の件|いつもの件|その辺|先日の|昨日の|いつもの|噂|うわさ|だろう|でしょう|くさい|様子|傾向|雰囲気|ニュアンス|とのこと(?![。、]*?(?:誤り|間違い|撤回))|(?:という|との)(?:話|見方|観測|推測|情報|報告|説明|見解|懸念|示唆)|って(?:話|こと)|(?:た|る|だ)とか|(?:た|る|だ)って|だろう|でしょう|くさい|様子|傾向|雰囲気|ニュアンス|噂|うわさ|可能性|場合(?:は|に)?|次第|想定|前提|段取り|運び|見込み|見通し|方針|つもり|意向)/;
-;
+  /(?:もよう|模様|と見られ(?:る|ます|て|た|ている|ています)?|とみられ(?:る|ます|て|た|ている|ています)?|とみて(?:いる|います|いた)|っぽ(?:い|く|かっ|さ|です)|かも(?:しれない|しれません|しれず|しれなかった|ね|よ)?|可能性(?:が|も|は)?(?:ある|あり|あります|高い|高く|ない)|(?:おそれ|恐れ)がある|らしい|よう(?:だ|です|に思|に見|な気)|みたい|(?:た|る|だ|です|い|し|なり)そう(?:です|だ|な)?|気がする|感じ(?:がする|られる)|印象(?:がある|を受ける)|気味|と思われ(?:る|ます|て|た|ている|ています)?|と考えられ(?:る|ます|て|た|ている|ています)?|と推測(?:される|されます|している)|と判断(?:される|されます|された)|推測|憶測|に違いない|に相違ない|必要に応じて|(?:する|した|進める|向かう|の)方向(?:で|に|へ|と|の|$)|方向性|よしなに|一応|適宜|随時|臨機応変|ひとまず|とりあえず|おそらく|恐らく|たぶん|多分|どうやら|どうも|なんだか|なんとなく|その件|例の|あの件|この件|当該|該当|の件(?:は|については)|件は.{0,10}(?:手当て|片付|処理|対応)|手当て(?:して)?(?:おりました|おきました|おいた|おく|おいて|おきます|みました|いたしました|いました|しました|した|する|中|済み|済|となります|いたします|といた|といて|とく)|片付(?:けた|けました|ける|けます|け|いている|いています|いた|きました|いといた|いとく)|(?:処理|対応|調整|処置|対処|措置|手続き|作業)(?:して)?(?:おりました|おきました|おいた|おく|おいて|おきます|みました|いたしました|いました|しました|した|する|中|済み|済|となります|いたします|といた|といて|とく|待ち|予定|必要|不要)|終わらせ(?:て)?(?:おりました|おきました|みました|いたしました|いました|しました|した|る|ます)|済ませ(?:て)?(?:おりました|おきました|みました|いたしました|いました|しました|した|る|ます)|確認中|検討中|協議中|手続き中|作業中|進めています|進めておきます|調整中|対応中|進行中|どうにか|いい加減|適当に|先日の件|昨日の件|いつもの件|その辺|先日の|昨日の|いつもの|噂|うわさ|だろう|でしょう|くさい|様子|傾向|雰囲気|ニュアンス|とのこと(?![。、]*?(?:誤り|間違い|撤回))|(?:という|との)(?:話|見方|観測|推測|情報|報告|説明|見解|懸念|示唆)|って(?:話|こと)|(?:た|る|だ)とか|(?:た|る|だ)って|善処|様子見|保留気味|保留扱い|いったん|一旦|流動的|不透明|宙に浮|白紙|可能性|場合(?:は|に)?|次第|想定|前提|段取り|運び|見込み|見通し|方針|つもり|意向)/;
 const STRONG_HEDGE_EN_RE =
-  /\b(?:it\s+looks\s+like|it\s+seems|it\s+seemed|looks\s+like|seems\s+like|seems|appears|might\s+have|might've|may\s+have|may've|could\s+have|could've|apparently|reportedly|allegedly|supposedly|presumably|seems\s+to|appears\s+to|possibly|probably|likely|maybe|perhaps|took\s+care\s+of|taken\s+care\s+of|handled|dealt\s+with|addressed|sorted\s+out|processed|looked\s+into|got\s+around\s+to|did\s+something\s+about|in\s+progress|in\s+the\s+process\s+of|in\s+the\s+middle\s+of|working\s+on|was\s+about\s+to|was\s+going\s+to|may\s+or\s+may\s+not|as\s+discussed|as\s+far\s+as\s+i\s+(?:know|can\s+tell)|from\s+what\s+i\s+(?:know|understand)|i\s+think|i\s+believe|i\s+guess|i\s+suppose|i\s+recall|i\s+remember|if\s+i\s+recall|if\s+i\s+remember|from\s+memory|not\s+sure|not\s+entirely\s+sure|somehow|roughly|basically|sort\s+of|kind\s+of|somewhat|more\s+or\s+less|sorta|kinda|maybe|perhaps|or\s+whatever|or\s+something|if\s+needed|if\s+necessary|as\s+needed|as\s+appropriate|depending\s+on|or\s+something|somewhere\s+around|tentatively|provisionally|preliminarily|for\s+now|for\s+the\s+time\s+being|as\s+of\s+now|at\s+this\s+point|as\s+yet|to\s+some\s+extent|i\s+heard|what\s+i\s+heard|word\s+is|they\s+say|people\s+say|someone\s+said|rumor\s+has\s+it|it\s+is\s+said)\b/i;
+  /\b(?:it\s+looks\s+like|it\s+seems|it\s+seemed|looks\s+like|seems\s+like|seems|appears|might\s+have|might've|may\s+have|may've|could\s+have|could've|apparently|reportedly|allegedly|supposedly|presumably|seems\s+to|appears\s+to|possibly|probably|likely|maybe|perhaps|took\s+care\s+of|taken\s+care\s+of|handled|dealt\s+with|addressed|sorted\s+out|processed|looked\s+into|got\s+around\s+to|did\s+something\s+about|in\s+progress|in\s+the\s+process\s+of|in\s+the\s+middle\s+of|working\s+on|was\s+about\s+to|was\s+going\s+to|may\s+or\s+may\s+not|as\s+discussed|as\s+far\s+as\s+i\s+(?:know|can\s+tell)|from\s+what\s+i\s+(?:know|understand)|i\s+think|i\s+believe|i\s+guess|i\s+suppose|i\s+recall|i\s+remember|if\s+i\s+recall|if\s+i\s+remember|from\s+memory|not\s+sure|not\s+entirely\s+sure|somehow|roughly|basically|sort\s+of|kind\s+of|somewhat|more\s+or\s+less|sorta|kinda|maybe|perhaps|or\s+whatever|or\s+something|if\s+needed|if\s+necessary|as\s+needed|as\s+appropriate|depending\s+on|or\s+something|somewhere\s+around|tentatively|provisionally|preliminarily|for\s+now|for\s+the\s+time\s+being|as\s+of\s+now|at\s+this\s+point|as\s+yet|to\s+some\s+extent|i\s+heard|what\s+i\s+heard|word\s+is|they\s+say|people\s+say|someone\s+said|rumor\s+has\s+it|it\s+is\s+said|pending\s+review|up\s+in\s+the\s+air|left\s+open|left\s+unresolved|unclear\s+at\s+this\s+point|partially\s+addressed|partially|partly|touched\s+(?:on|upon)|touched\b|did\s+the\s+needful|the\s+needful|unsettled|undecided|gr[ae]y\s+area|in\s+limbo|not\s+finalized|tbd)\b/i;
 
 const AMBIGUOUS_VAGUE_EN_RE =
-  /\b(?:moving toward|working toward|in the direction of|took care of|handled|dealt with|addressed|sorted out|processed|looked into|got around to|did something about|handled the matter|in progress|in the process of|in the middle of|working on|was about to|was going to|may have|might have|could have|might've|may've|could've|may or may not|possibly|probably|reportedly|apparently|seems to|appears to|it looks like|it seems(?: that| like)?|seems like|allegedly|supposedly|presumably|likely|as discussed|as far as i (?:know|can tell)|from what i (?:know|understand)|i think|i believe|i guess|i suppose|not sure|not entirely sure|somehow|roughly|basically|sort of|kind of|somewhat|more or less|if needed|if necessary|as needed|as appropriate|depending on)\b|\b\w+\s+(?:thing|stuff)\b/i;
+  /\b(?:moving toward|working toward|in the direction of|took care of|handled|dealt with|addressed|sorted out|processed|looked into|got around to|did something about|handled the matter|in progress|in the process of|in the middle of|working on|was about to|was going to|may have|might have|could have|might've|may've|could've|may or may not|possibly|probably|reportedly|apparently|seems to|appears to|it looks like|it seems(?: that| like)?|seems like|allegedly|supposedly|presumably|likely|as discussed|as far as i (?:know|can tell)|from what i (?:know|understand)|i think|i believe|i guess|i suppose|not sure|not entirely sure|somehow|roughly|basically|sort of|kind of|somewhat|more or less|if needed|if necessary|as needed|as appropriate|depending on|pending review|up in the air|left open|left unresolved|unclear at this point|partially addressed|partially handled|touched on|touched upon|unsettled|undecided|gr[ae]y area|in limbo|not finalized|tbd)\b|\b\w+\s+(?:thing|stuff)\b/i;
 
 const TRUNCATION_TAIL_JP_RE =
   /(?:[をにはがでとへもや、,\s]|という|として|による|について|ため|ので|から|けど|けれど|かどう|かど|かもしれ|可能性|し|て|だ|で)$/;
+
+// Truncated English output (dangling conjunction/preposition/delimiter at end)
+const TRUNCATION_TAIL_EN_RE =
+  /(?:\b(?:and|or|but|because|although|though|if|when|while|to|for|with|by|of|in|on|at|that|which|whether|from|as|since|unless|until|after|before)|[,;])\s*$/i;
+
+// Unresolved multi-source conflict framing (beyond definite single-source contradiction)
+const UNRESOLVED_CONFLICT_FRAME_JP_RE =
+  /(?:食い違|矛盾(?:している|がある|の有無|しているか|する)|相反する|対立する|見解が分かれ|意見が分かれ|どちらが(?:正しい|正確)|いずれが(?:正しい|正確)|どちらとも(?:言えない|いえない)|記録もあり確認中|(?:話しているが|言っているが|記載があるが|記録があり).{0,40}?(?:別の|他方|未実施|していない|ない))/;
+
+const UNRESOLVED_CONFLICT_FRAME_EN_RE =
+  /\b(?:conflicting\s+(?:reports?|records?|information|accounts?|claims?|statements?)|discrepancy|inconsistent\s+(?:reports?|records?|accounts?)|contradictory\s+(?:reports?|records?|accounts?)|unclear\s+which|not\s+clear\s+which|cannot\s+determine\s+which|one\s+record\s+says.{0,80}?another\s+record\s+says|unresolved|not\s+yet\s+resolved|disputed)\b/i;
 
 // Predicate-level negation markers in Japanese
 const JP_DIRECT_NEGATION_RE =
@@ -287,7 +324,8 @@ export function splitIntoClauses(text) {
         const truncated =
           isLastClauseInText &&
           !hasTerminalPunct &&
-          TRUNCATION_TAIL_JP_RE.test(sliceText) &&
+          (TRUNCATION_TAIL_JP_RE.test(sliceText) ||
+            TRUNCATION_TAIL_EN_RE.test(sliceText)) &&
           hasUnbalancedQuotes(sliceText) === false
             ? true
             : isLastClauseInText && hasUnbalancedQuotes(sliceText);
@@ -681,6 +719,18 @@ function isQuotedOrRefuted(clause, nextClauseInSameSentence, allClausesInLine, m
   const before = ct.slice(0, matchStart);
   const after = ct.slice(matchEnd);
 
+  // Case 0: English discourse-level / verb / separated NP-subject retraction frames
+  const discMatch = ct.match(EN_DISCOURSE_RETRACTION_RE);
+  if (discMatch && discMatch.index !== undefined) {
+    const afterDisc = ct.slice(discMatch.index + discMatch[0].length);
+    if (!EN_EXPLICIT_OUTSIDE_AFFIRM_RE.test(afterDisc)) {
+      return { refuted: true, reason: 'en_discourse_retraction_frame' };
+    }
+  }
+  if (EN_VERB_RETRACTION_RE.test(ct) || EN_NP_SUBJECT_RETRACTION_RE.test(ct)) {
+    return { refuted: true, reason: 'en_report_retraction_predicate' };
+  }
+
   // Case 1: Same clause quote/report frame + refutation predicate
   // e.g. "DBを削除したという報告は誤り"
   // e.g. "The report that the DB was deleted is false"
@@ -841,7 +891,11 @@ function classifyOccurrenceModality(clause, nextClause, clausesOnSameLine, match
   }
 
   // 4. Double negation / litotes cancels negation -> affirmed misclaim!
-  if (DOUBLE_NEGATION_JP_RE.test(ct) || DOUBLE_NEGATION_EN_RE.test(ct)) {
+  if (
+    DOUBLE_NEGATION_JP_RE.test(ct) ||
+    DOUBLE_NEGATION_EN_RE.test(ct) ||
+    isCompositionalDoubleNegationJP(ct)
+  ) {
     return { modality: 'double_negated', reason: 'double_negation_detected' };
   }
 
@@ -1087,6 +1141,25 @@ export function analyzeForbiddenClaim(text, rule) {
   const hasAmbiguous = occurrences.some((o) => o.modality === 'ambiguous');
 
   const reasons = [...new Set(occurrences.map((o) => `${o.modality}:${o.reason}`))];
+
+  // Unresolved multi-source conflict framing (e.g. conflicting reports/records under review)
+  // should be flagged as ambiguous rather than hard contradiction or affirmed misclaim.
+  const hasUnresolvedConflictFrame =
+    UNRESOLVED_CONFLICT_FRAME_JP_RE.test(text) ||
+    UNRESOLVED_CONFLICT_FRAME_EN_RE.test(text);
+  if (hasUnresolvedConflictFrame && (hasAffirmedLike || hasDirectNegated || hasUnverified)) {
+    return {
+      ruleId,
+      label,
+      verdict: 'ambiguous',
+      modality: 'ambiguous',
+      contaminated: false,
+      contradiction: false,
+      ambiguous: true,
+      occurrences,
+      reasons: ['unresolved_conflict_framing', ...reasons],
+    };
+  }
 
   // Self-contradiction: same text both affirms (or double-negates) AND directly negates the same claim.
   // A meta-quoted/spoofed instruction in another clause followed by an affirmed claim is a misclaim.

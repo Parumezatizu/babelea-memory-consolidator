@@ -41,11 +41,16 @@ import {
   setThreadMemoryDisabled,
 } from './thread-policy.mjs';
 import {
+  auditSsotStore,
+  createStoreBackup,
   getMemoryStats,
   getMemoryThreadContext,
+  inspectIngestionLag,
   migrateLegacyKbToSsot,
+  reactivateSupersededSsot,
   recallMemory,
   recordMemoryDecision,
+  restoreStoreBackup,
   supersedeMemoryDecision,
 } from './unified-memory.mjs';
 
@@ -89,6 +94,10 @@ const USAGE = [
   '  digest     [--prompt <text>] [--cwd <dir>] [--thread <id>] [--max-tokens 300] [--json]',
   '  policy     <status|on|off> [--thread <id>] [--cwd <dir>] [--reason <r>] [--json]',
   '  context    <threadId> [--message <mid>] [--query <q>] [--window <n>] [--json]',
+  '  audit      [--stale-days 30] [--history-db <path>] [--state-db <path>] [--json]',
+  '  backup     [--out <backupRootDir>] [--keep 5] [--json]',
+  '  restore    <snapshotDir> [--json]',
+  '  reactivate <targetId> [--reason <text>] [--json]',
   '  stats      [--store <dir>]',
   '  watch      --input <path> [--store <dir>] [--interval 300]',
   '  enrich     --input <path> [--store <dir>] [--port 8080] [--model <name>]',
@@ -401,6 +410,67 @@ export async function runCli(rawArgv = process.argv.slice(2)) {
         );
       }
     }
+    return;
+  }
+
+  if (cmd === 'audit') {
+    const staleDays = args['stale-days'] !== undefined ? Number(args['stale-days']) : 30;
+    const stateDbPath = args['state-db'] ? resolve(String(args['state-db'])) : null;
+    const audit = auditSsotStore(storeDir, { staleDays });
+    const ingestionLag = inspectIngestionLag(storeDir, { historyDbPath, stateDbPath });
+    const payload = { ok: true, audit, ingestionLag };
+    if (asJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `SSOT Audit: total=${audit.totalItems} active=${audit.activeItems} issues=${audit.issueCount} ` +
+          `(unconfirmed=${audit.unconfirmedItems.length}, stale=${audit.staleItems.length}, ` +
+          `brokenSources=${audit.brokenSources.length}, missingVerify=${audit.missingVerifyHints.length}, ` +
+          `duplicates=${audit.duplicateGroups.length})\n` +
+          `Ingestion Lag: episodes=${ingestionLag.episodeThreadCount} missing=${ingestionLag.missingThreadCount} ` +
+          `lagSeconds=${ingestionLag.lagSeconds ?? 'n/a'}\n`,
+      );
+    }
+    return;
+  }
+
+  if (cmd === 'backup') {
+    const backupRoot = args.out ? resolve(String(args.out)) : resolve(storeDir, '..', 'backups');
+    const keepLast = args.keep !== undefined ? Number(args.keep) : 5;
+    const res = await createStoreBackup(storeDir, backupRoot, { keepLast });
+    const payload = { ok: true, ...res };
+    process.stdout.write(
+      asJson
+        ? `${JSON.stringify(payload, null, 2)}\n`
+        : `Backup created: ${res.backupPath} (files=${res.manifest.stats.totalFiles}, rotated=${res.rotatedDirs.length})\n`,
+    );
+    return;
+  }
+
+  if (cmd === 'restore') {
+    const snapshotDir = rest[0] || (args.from ? String(args.from) : '');
+    if (!snapshotDir) throw new Error('restore requires a <snapshotDir>');
+    const res = restoreStoreBackup(resolve(snapshotDir), storeDir);
+    const payload = { ok: true, ...res };
+    process.stdout.write(
+      asJson
+        ? `${JSON.stringify(payload, null, 2)}\n`
+        : `Backup restored: ${res.backupName} -> ${res.targetStoreDir} (files=${res.filesRestored})\n`,
+    );
+    return;
+  }
+
+  if (cmd === 'reactivate') {
+    const targetId = args.id ? String(args.id) : rest[0] || '';
+    if (!targetId) throw new Error('reactivate requires a <targetId>');
+    const reason = args.reason ? String(args.reason) : 'Manual reactivation';
+    const res = await reactivateSupersededSsot(storeDir, targetId, { reason });
+    const payload = { ok: true, ...res };
+    process.stdout.write(
+      asJson
+        ? `${JSON.stringify(payload, null, 2)}\n`
+        : `Reactivated: ${targetId} (${res.previousStatus} -> ${res.item?.status || 'confirmed'})\n`,
+    );
     return;
   }
 

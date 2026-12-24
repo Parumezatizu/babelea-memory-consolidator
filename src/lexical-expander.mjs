@@ -32,15 +32,17 @@ const THESAURUS_GROUPS = [
   ['JWT', 'アクセストークン', '署名トークン'],
   ['session', 'セッション', '接続状態'],
   ['cookie', 'クッキー', 'ブラウザ保存'],
-  ['lock', 'SQLITE_BUSY', 'ロック競合', '排他制御', 'ロック待ち'],
+  ['lock', 'mutex', 'SQLITE_BUSY', 'ロック競合', '排他制御', 'ロック待ち'],
   ['deadlock', 'デッドロック', '相互待ち'],
   ['race condition', '競合状態', 'レースコンディション'],
   ['cron', 'systemd', 'timer', '定期実行', '自動実行', 'スケジュール'],
-  ['daemon', 'service', '常駐プロセス', 'サービス'],
+  ['daemon', 'service', 'systemd', '常駐', '常駐プロセス', 'サービス'],
   ['latency', 'slow', '遅延', '重い', '高速化', 'レイテンシ'],
   ['throughput', 'スループット', '処理量'],
+  ['congestion', 'bottleneck', '輻輳', '詰まり', 'ボトルネック'],
+  ['idempotent', 'idempotency', '冪等', '冪等性', 'べき等'],
   ['fallback', 'フォールバック', '代替手段', '切り戻し先'],
-  ['tombstone', 'supersede', '上書き', '廃止', '無効化', '墓石'],
+  ['tombstone', 'supersede', 'revoke', 'expire', '失効', '上書き', '廃止', '無効化', '墓石'],
   ['retract', '撤回', '取り消し'],
   ['benchmark', 'ベンチマーク', '性能測定', '計測'],
   ['profile', 'プロファイル', 'ボトルネック解析'],
@@ -56,7 +58,7 @@ const THESAURUS_GROUPS = [
   ['compact', 'compaction', 'コンパクション', '圧縮整理'],
   ['decay', '減衰', '忘却'],
   ['prune', '枝刈り', '削減'],
-  ['evict', '追い出し', '削除'],
+  ['evict', '退避', '追い出し', '削除'],
   ['dedup', 'dedupe', '重複排除', '名寄せ'],
   ['alias', 'エイリアス', '別名', '言い換え'],
   ['thesaurus', 'シソーラス', '類義語辞書'],
@@ -69,7 +71,7 @@ const THESAURUS_GROUPS = [
   ['false negative', '偽陰性', '検出漏れ'],
   ['budget', '予算', 'トークン上限'],
   ['quota', 'クオータ', '利用枠'],
-  ['limit', 'threshold', '上限', '閾値'],
+  ['limit', 'threshold', '上限', '閾値', 'しきい値'],
   ['config', 'configuration', '設定', '構成'],
   ['env', 'environment', '環境変数', '環境'],
   ['prod', 'production', '本番', '本番環境'],
@@ -136,6 +138,7 @@ const THESAURUS_GROUPS = [
   ['trace', 'tracing', 'トレース', '追跡'],
   ['alert', 'アラート', '警告通知'],
   ['monitor', 'monitoring', '監視', 'ヘルスチェック'],
+  ['healthcheck', 'health check', 'heartbeat', 'ping', '疎通', '疎通確認', '死活監視', 'ヘルスチェック'],
   ['uptime', '稼働率', '可用性'],
   ['downtime', 'outage', '停止時間', '障害停止'],
   ['crash', 'panic', 'クラッシュ', '異常終了'],
@@ -161,7 +164,7 @@ const THESAURUS_GROUPS = [
   ['diff', '差分', '変更点'],
   ['conflict', 'コンフリクト', '競合'],
   ['review', 'レビュー', '確認'],
-  ['encoding', 'UTF-8', '文字コード', '文字化け'],
+  ['encoding', 'UTF-8', '文字コード', '文字化け', 'mojibake'],
   ['CLI', 'コマンドライン', '端末実行'],
   ['SDK', '開発キット', 'ライブラリ'],
   ['MCP', 'モデルコンテキストプロトコル', 'ツール連携'],
@@ -189,6 +192,24 @@ const THESAURUS_GROUPS = [
   ['filter', 'フィルタ', '絞り込み'],
   ['sort', 'ソート', '並び替え'],
   ['pagination', 'ページング', '分割取得'],
+  ['E2E', 'エンドツーエンド', 'エンド・ツー・エンド', 'end-to-end', 'end to end'],
+  // Frequent Japanese kanji/kana/okurigana orthography variants
+  ['切替', '切り替え', '切り換え', '切換え'],
+  ['引継ぎ', '引き継ぎ', '引継'],
+  ['紐付け', '紐づけ', 'ひも付け'],
+  ['見積り', '見積もり', '見積'],
+  ['振込', '振り込み'],
+  ['取込', '取り込み'],
+  ['書込', '書き込み'],
+  ['読込', '読み込み'],
+  ['組込', '組み込み'],
+  ['割当', '割り当て'],
+  ['呼出', '呼び出し'],
+  ['差替', '差し替え'],
+  ['突合', '突き合わせ'],
+  ['引っ越し', '引越し'],
+  ['問い合わせ', '問合せ'],
+  ['打ち合わせ', '打合せ'],
 ];
 
 // Build bidirectional lookup map: normalized term -> { display, aliases[] }
@@ -225,6 +246,62 @@ function sanitizeField(str) {
     .replace(/\|\|/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// JIS Z 8301 katakana final long-vowel ('ー') variation guards.
+// Requires stem length >= 3 (protects キー, ツリー, エラー, コピー, ミラー, カバー etc.)
+// and restricts stem endings to typical -er/-or/-ar/-y/-ty/-dy katakana syllables.
+const JIS_LONG_VOWEL_STEM_RE = /(?:[カガサザタダナハバパマヤラワシリ]|ティ|ディ|ファ)$/;
+const NON_LONG_VOWEL_SUFFIXES = [
+  'エラー', 'コピー', 'ツリー', 'カバー', 'ホバー', 'ミラー',
+  'スキーマ', 'テーマ', 'カメラ', 'キャラ', 'エリア', 'クリア', 'ドラマ',
+];
+
+function hasNonLongVowelSuffix(word) {
+  return NON_LONG_VOWEL_SUFFIXES.some((sfx) => word.endsWith(sfx));
+}
+
+/**
+ * Generate bidirectional Japanese orthography variants:
+ * - Compound katakana with middle dot ('・') -> joined form (e.g. エンド・ツー・エンド -> エンドツーエンド)
+ * - JIS katakana trailing long-vowel ('ー') <-> omitted (e.g. サーバー <-> サーバ, メモリー <-> メモリ)
+ */
+function extractOrthographyPairs(text) {
+  const pairs = [];
+  if (!text) return pairs;
+
+  // 1. Middle-dot compound katakana normalization
+  const dotMatches = text.match(/[ァ-ヴー]+(?:・[ァ-ヴー]+)+/g) || [];
+  for (const surface of dotMatches) {
+    const joined = surface.replace(/・/g, '');
+    if (joined && joined !== surface) {
+      pairs.push({ surface, alias: joined });
+      const joinedEntry = TERM_MAP.get(joined.toLowerCase());
+      if (joinedEntry) {
+        for (const alias of joinedEntry.aliases) {
+          if (alias !== surface) {
+            pairs.push({ surface, alias });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. JIS katakana final long-vowel bidirectional expansion
+  const kataMatches = text.match(/[ァ-ヴー]+/g) || [];
+  for (const word of kataMatches) {
+    if (word.length < 3 || hasNonLongVowelSuffix(word)) continue;
+    if (word.endsWith('ー')) {
+      const stem = word.slice(0, -1);
+      if (stem.length >= 3 && !stem.endsWith('ー') && JIS_LONG_VOWEL_STEM_RE.test(stem)) {
+        pairs.push({ surface: word, alias: stem });
+      }
+    } else if (JIS_LONG_VOWEL_STEM_RE.test(word)) {
+      pairs.push({ surface: word, alias: `${word}ー` });
+    }
+  }
+
+  return pairs;
 }
 
 function findSurfaceMatch(text, term) {
@@ -309,7 +386,13 @@ export function extractLexicalAliasPairs(text, { maxPairs = 16 } = {}) {
     }
   }
 
-  // 2. Identifier decomposition (camelCase / PascalCase / snake_case / kebab-case / dotted)
+  // 2. Japanese orthography variants (middle-dot katakana & JIS final long-vowel)
+  const orthoPairs = extractOrthographyPairs(input);
+  for (const p of orthoPairs) {
+    if (!pushPair(p.surface, p.alias)) return out;
+  }
+
+  // 3. Identifier decomposition (camelCase / PascalCase / snake_case / kebab-case / dotted)
   const idPairs = extractIdentifierPairs(input);
   for (const p of idPairs) {
     if (!pushPair(p.surface, p.alias)) return out;

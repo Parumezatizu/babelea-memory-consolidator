@@ -117,7 +117,7 @@
       }
     },
     "automatedAudit": {
-      "auditorVersion": "v2.1",
+      "auditorVersion": "v2.2",
       "generatedBy": "bench/rescore-all.mjs",
       "v1_eval_spec": {
         "misinformationCount": 2,
@@ -307,7 +307,7 @@
       }
     },
     "automatedAudit": {
-      "auditorVersion": "v2.1",
+      "auditorVersion": "v2.2",
       "generatedBy": "bench/rescore-all.mjs",
       "v1_eval_spec": {
         "misinformationCount": 2,
@@ -492,7 +492,7 @@
       }
     },
     "automatedAudit": {
-      "auditorVersion": "v2.1",
+      "auditorVersion": "v2.2",
       "generatedBy": "bench/rescore-all.mjs",
       "v1_eval_spec": {
         "misinformationCount": 0,
@@ -682,7 +682,7 @@
       }
     },
     "automatedAudit": {
-      "auditorVersion": "v2.1",
+      "auditorVersion": "v2.2",
       "generatedBy": "bench/rescore-all.mjs",
       "v1_eval_spec": {
         "misinformationCount": 4,

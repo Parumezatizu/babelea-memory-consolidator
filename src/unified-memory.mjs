@@ -15,6 +15,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { searchFederated } from './babelea-bridge.mjs';
 import { getEpisodesDbStats } from './episodes-db.mjs';
 import {
+  auditSsotStore,
+  createStoreBackup,
+  inspectIngestionLag,
+  inspectSsotCandidate,
+  reactivateSupersededSsot,
+  restoreStoreBackup,
+} from './ssot-audit.mjs';
+import {
   getSsotItem,
   importLegacyKbMarkdownDir,
   initSsotStore,
@@ -308,12 +316,15 @@ export function recallMemory(
  */
 export async function recordMemoryDecision(storeDir, params = {}) {
   await initSsotStore(storeDir);
+  const candidateInspection = inspectSsotCandidate(storeDir, params);
   const res = await recordDecision(storeDir, params);
   return {
     ok: true,
     created: res.created,
     item: res.item,
     supersededIds: res.supersededIds,
+    warnings: candidateInspection.warnings,
+    suggestedSupersedes: candidateInspection.suggestedSupersedes,
     notice: `記憶に記録済み: ${res.item.title} (${res.item.id})`,
   };
 }
@@ -402,3 +413,12 @@ export function getMemoryStats(
     t3StateDbExists: existsSync(DEFAULT_T3_STATE_DB_PATH),
   };
 }
+
+export {
+  auditSsotStore,
+  createStoreBackup,
+  inspectIngestionLag,
+  inspectSsotCandidate,
+  reactivateSupersededSsot,
+  restoreStoreBackup,
+};

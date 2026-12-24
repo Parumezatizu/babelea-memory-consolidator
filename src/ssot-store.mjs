@@ -20,7 +20,12 @@ import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { assertSafeStoreDir } from './bridge/store.mjs';
-import { expandQueryTerms } from './lexical-expander.mjs';
+import {
+  buildRelevanceSummary,
+  computeFeatureIdf,
+  extractQueryFeatures,
+  scoreFieldsWithFeatures,
+} from './episodes-db.mjs';
 import { withStoreLock, writeFileAtomic } from './store-lock.mjs';
 import { redactSecrets } from './vendor/t3-history.mjs';
 
@@ -888,18 +893,11 @@ function escapeFtsPhrase(term) {
   return `"${String(term).replace(/"/g, '""')}"`;
 }
 
-function matchesTermWithBoundary(lowerHaystack, lowerNeedle) {
-  if (!lowerHaystack || !lowerNeedle) return false;
-  if (/^[a-z0-9._-]+$/i.test(lowerNeedle)) {
-    const escaped = lowerNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i');
-    return re.test(lowerHaystack);
-  }
-  return lowerHaystack.includes(lowerNeedle);
-}
-
 /**
- * Search Tier 1 SSOT items using lexical expansion + FTS5 (`unicode61` & `trigram`) + substring fallback.
+ * Search Tier 1 SSOT items using script-aware query features (Japanese kanji/katakana
+ * runs + kanji 2-grams + ASCII identifiers) combined with lexical expansion and a light
+ * FTS5 BM25 hybrid signal. Ranks by IDF-weighted coverage so space-less Japanese natural
+ * language queries hit the right rules and generic words do not dominate.
  */
 export function searchSsot(
   storeDir,
@@ -921,100 +919,108 @@ export function searchSsot(
   const targetTopic = topic ? normalizeTopicSlug(topic, '') : '';
   const targetCategory = category ? String(category).trim().toLowerCase() : '';
 
-  const originalTerms = rawQuery
-    .split(/[\s、。,，/／()（）\[\]「」『』:：;；]+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  const expandedTerms = expandQueryTerms(rawQuery, { maxExtra: 6 });
-  const originalLowerSet = new Set(originalTerms.map((t) => t.toLowerCase()));
+  const { features, expandedTerms } = extractQueryFeatures(rawQuery, {
+    includeExpandedTerms: true,
+  });
+  if (features.length === 0) return [];
 
   const db = new DatabaseSync(paths.dbPath, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout=3000');
 
-    const candidateScores = new Map();
-    const addScore = (id, delta) => {
-      candidateScores.set(id, (candidateScores.get(id) || 0) + delta);
-    };
-
-    // 1. FTS5 unicode61 search (5 columns: id UNINDEXED, title, body, tags, topic)
-    if (expandedTerms.length > 0) {
-      const ftsExpr = expandedTerms.map(escapeFtsPhrase).join(' OR ');
-      try {
-        const ftsRows = db
-          .prepare(
-            `SELECT id, bm25(items_fts, 0.0, 3.0, 1.2, 2.0, 1.5) AS bm25_score
-             FROM items_fts
-             WHERE items_fts MATCH ?
-             ORDER BY bm25_score ASC
-             LIMIT 60`,
-          )
-          .all(ftsExpr);
-        for (const r of ftsRows) {
-          addScore(String(r.id), Math.min(12, Math.max(0.5, -Number(r.bm25_score || 0))));
-        }
-      } catch {
-        // fallback to trigram / substring if unusual punctuation rejected
-      }
+    const where = [];
+    const params = [];
+    if (!includeSuperseded) {
+      where.push("status NOT IN ('superseded', 'deprecated')");
+    }
+    if (targetCategory) {
+      where.push('lower(category) = ?');
+      params.push(targetCategory);
+    }
+    if (targetTopic && strictTopic) {
+      where.push('(topic = ? OR project = ?)');
+      params.push(targetTopic, targetTopic);
     }
 
-    // 2. FTS5 trigram search (5 columns: id UNINDEXED, title, body, tags, topic)
-    const trigramTerms = expandedTerms.filter((t) => Array.from(t).length >= 3);
-    if (trigramTerms.length > 0) {
-      const triExpr = trigramTerms.map(escapeFtsPhrase).join(' OR ');
-      try {
-        const triRows = db
-          .prepare(
-            `SELECT id, bm25(items_fts_trigram, 0.0, 3.0, 1.0, 2.0, 1.2) AS bm25_score
-             FROM items_fts_trigram
-             WHERE items_fts_trigram MATCH ?
-             ORDER BY bm25_score ASC
-             LIMIT 60`,
-          )
-          .all(triExpr);
-        for (const r of triRows) {
-          addScore(String(r.id), Math.min(9, Math.max(0.5, -Number(r.bm25_score || 0))));
-        }
-      } catch {
-        // ignore trigram query parse errors
-      }
-    }
-
-    // 3. Direct substring fallback (enforces word boundaries for ASCII terms so 'Code' never matches 'decode')
-    const subTerms = expandedTerms.slice(0, 8);
-    for (const term of subTerms) {
-      const lowerTerm = term.toLowerCase();
-      if (!lowerTerm) continue;
-      const subRows = db
-        .prepare(
-          `SELECT id, title, tags, body FROM items
-           WHERE instr(lower(id), ?) > 0
-              OR instr(lower(title), ?) > 0
-              OR instr(lower(tags), ?) > 0
-              OR instr(lower(body), ?) > 0
-           LIMIT 50`,
-        )
-        .all(lowerTerm, lowerTerm, lowerTerm, lowerTerm);
-      const isOrig = originalLowerSet.has(lowerTerm);
-      for (const r of subRows) {
-        const hay = `${r.id || ''}\n${r.title || ''}\n${r.tags || ''}\n${r.body || ''}`.toLowerCase();
-        if (!matchesTermWithBoundary(hay, lowerTerm)) continue;
-        addScore(String(r.id), isOrig ? 2.0 : 0.9);
-      }
-    }
-
-    if (candidateScores.size === 0) return [];
-
-    const ids = [...candidateScores.keys()];
-    const placeholders = ids.map(() => '?').join(', ');
     const rows = db
-      .prepare(`SELECT * FROM items WHERE id IN (${placeholders})`)
-      .all(...ids);
+      .prepare(`SELECT * FROM items ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}`)
+      .all(...params);
+    if (rows.length === 0) return [];
 
-    const results = [];
+    const prepared = rows.map((row) => ({
+      row,
+      fields: {
+        id: String(row.id || ''),
+        title: String(row.title || ''),
+        tags: String(row.tags || ''),
+        topic: `${row.topic || ''} ${row.project || ''}`,
+        body: String(row.body || ''),
+      },
+    }));
+
+    const haystacks = prepared.map((p) =>
+      [p.fields.id, p.fields.title, p.fields.tags, p.fields.topic, p.fields.body].join('\n'),
+    );
+    const idfByLower = computeFeatureIdf(features, haystacks);
+    if (idfByLower.size === 0) return [];
+
+    // Light FTS5 BM25 hybrid signal (unicode61 + trigram) on top of deterministic features.
+    const ftsBonus = new Map();
+    try {
+      const ftsTerms = [...new Set([...features.slice(0, 12).map((f) => f.term), ...expandedTerms])]
+        .filter((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= 64)
+        .slice(0, 20);
+      if (ftsTerms.length > 0) {
+        const ftsExpr = ftsTerms.map(escapeFtsPhrase).join(' OR ');
+        try {
+          const ftsRows = db
+            .prepare(
+              `SELECT id, bm25(items_fts, 0.0, 3.0, 1.2, 2.0, 1.5) AS bm25_score
+               FROM items_fts
+               WHERE items_fts MATCH ?
+               ORDER BY bm25_score ASC
+               LIMIT 60`,
+            )
+            .all(ftsExpr);
+          for (const r of ftsRows) {
+            const add = Math.min(6, Math.max(0.5, -Number(r.bm25_score || 0)));
+            ftsBonus.set(String(r.id), (ftsBonus.get(String(r.id)) || 0) + add);
+          }
+        } catch {
+          // ignore FTS syntax issues
+        }
+        const trigramTerms = ftsTerms.filter((t) => Array.from(t).length >= 3);
+        if (trigramTerms.length > 0) {
+          const triExpr = trigramTerms.map(escapeFtsPhrase).join(' OR ');
+          try {
+            const triRows = db
+              .prepare(
+                `SELECT id, bm25(items_fts_trigram, 0.0, 3.0, 1.0, 2.0, 1.2) AS bm25_score
+                 FROM items_fts_trigram
+                 WHERE items_fts_trigram MATCH ?
+                 ORDER BY bm25_score ASC
+                 LIMIT 60`,
+              )
+              .all(triExpr);
+            for (const r of triRows) {
+              const add = Math.min(4, Math.max(0.4, -Number(r.bm25_score || 0)) * 0.7);
+              ftsBonus.set(String(r.id), (ftsBonus.get(String(r.id)) || 0) + add);
+            }
+          } catch {
+            // ignore trigram query parse errors
+          }
+        }
+      }
+    } catch {
+      // ignore expander errors
+    }
+
+    const fieldWeights = { id: 3.2, title: 3.0, tags: 2.4, topic: 1.4, body: 1.1 };
     const lowerRaw = rawQuery.toLowerCase();
+    const results = [];
 
-    for (const row of rows) {
+    for (const item of prepared) {
+      const row = item.row;
       const status = String(row.status || 'confirmed');
       if (!includeSuperseded && (status === 'superseded' || status === 'deprecated')) {
         continue;
@@ -1028,53 +1034,29 @@ export function searchSsot(
         continue;
       }
 
-      let score = candidateScores.get(String(row.id)) || 0;
-      const idLower = String(row.id).toLowerCase();
-      const titleLower = String(row.title).toLowerCase();
-      const tagsLower = String(row.tags || '').toLowerCase();
-      const bodyLower = String(row.body || '').toLowerCase();
+      const match = scoreFieldsWithFeatures(features, item.fields, fieldWeights, idfByLower);
+      if (match.score <= 0) continue;
 
+      let score = match.score + match.matchedWeight * 0.8 * match.coverage;
+      const idLower = String(row.id || '').toLowerCase();
+      const titleLower = String(row.title || '').toLowerCase();
       if (idLower === lowerRaw) score += 25;
-      else if (idLower.includes(lowerRaw)) score += 8;
-      if (titleLower.includes(lowerRaw)) score += 8;
-
-      let matchedTermCount = 0;
-      for (const term of expandedTerms) {
-        const tl = term.toLowerCase();
-        const isOrig = originalLowerSet.has(tl);
-        let termHit = false;
-        if (matchesTermWithBoundary(titleLower, tl)) {
-          score += isOrig ? 4.5 : 2.0;
-          termHit = true;
-        }
-        if (matchesTermWithBoundary(tagsLower, tl)) {
-          score += isOrig ? 3.5 : 1.5;
-          termHit = true;
-        }
-        if (matchesTermWithBoundary(bodyLower, tl)) {
-          score += isOrig ? 1.8 : 0.8;
-          termHit = true;
-        }
-        if (matchesTermWithBoundary(idLower, tl)) {
-          termHit = true;
-        }
-        if (termHit) matchedTermCount += 1;
-      }
-
-      if (matchedTermCount === 0 && idLower !== lowerRaw && !titleLower.includes(lowerRaw)) {
-        continue;
-      }
+      else if (lowerRaw.length >= 2 && idLower.includes(lowerRaw)) score += 8;
+      if (lowerRaw.length >= 2 && titleLower.includes(lowerRaw)) score += 8;
 
       if (status === 'confirmed') score += 1.5;
       if (status === 'superseded' || status === 'deprecated') score -= 4.0;
       if (targetTopic && (rowTopic === targetTopic || rowProject === targetTopic)) {
         score += 5.0;
       }
+      const fts = ftsBonus.get(String(row.id)) || 0;
+      if (fts > 0) score += Math.min(3, fts * 0.25);
 
-      const item = rowToItem(row);
+      const out = rowToItem(row);
       results.push({
-        ...item,
+        ...out,
         score: Number(score.toFixed(3)),
+        relevance: buildRelevanceSummary(match),
       });
     }
 

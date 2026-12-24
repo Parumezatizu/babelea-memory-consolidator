@@ -22,7 +22,7 @@
     "babelea-memory-daemon": "./src/memory-daemon.mjs"
   },
   "scripts": {
-    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node tests/long-thread.test.mjs && node --test tests/eval-v1-repro.test.mjs tests/eval-meta-accuracy.test.mjs tests/store-lock.test.mjs tests/lexical-and-supersede.test.mjs tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs tests/web-dashboard.test.mjs tests/ssot-and-daemon.test.mjs tests/standalone-sqlite-fallback.test.mjs tests/intra-supersede.test.mjs tests/eval-generalization.test.mjs",
+    "test": "node bench/eval.mjs --self-test && node tests/preprocess.test.mjs && node tests/long-thread.test.mjs && node --test tests/eval-v1-repro.test.mjs tests/eval-meta-accuracy.test.mjs tests/store-lock.test.mjs tests/lexical-and-supersede.test.mjs tests/adapters.test.mjs tests/babelea-bridge.test.mjs tests/mcp-server.test.mjs tests/web-dashboard.test.mjs tests/ssot-and-daemon.test.mjs tests/standalone-sqlite-fallback.test.mjs tests/intra-supersede.test.mjs tests/eval-generalization.test.mjs tests/eval-compositional.test.mjs tests/multi-turn-accuracy.test.mjs tests/retrieval-precision.test.mjs tests/orthography-expansion.test.mjs tests/ssot-audit-and-backup.test.mjs",
     "daemon": "node src/cli.mjs daemon",
     "bench:deterministic": "node src/cli.mjs bench-24 --mode deterministic",
     "bench:llm": "node src/cli.mjs bench-24 --mode llm",

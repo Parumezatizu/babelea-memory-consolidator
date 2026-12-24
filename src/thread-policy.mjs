@@ -496,6 +496,37 @@ function getActiveSsotByTopic(storeDir, topic, limit = 4) {
 }
 
 /**
+ * Relevance gate for Turn-1 auto-injection.
+ * Rejects hits supported only by low-specificity generic development/ecosystem terms.
+ * Injection is allowed only when either:
+ *   (1) a specific anchor matched (identifier/config key/number/port/compound term, or a
+ *       non-generic term present in structured fields such as title/tags/topic/id), or
+ *   (2) multiple independent informative features co-occur with at least one specific term
+ *       (e.g. SQLite + WAL or PostgreSQL + 接続プール).
+ */
+function isRelevantDigestHit(item) {
+  const rel = item?.relevance;
+  if (!rel) return false;
+  const anchors = Array.isArray(rel.anchorMatches)
+    ? rel.anchorMatches
+    : Array.isArray(rel.strongMatches)
+      ? rel.strongMatches
+      : [];
+  if (anchors.length > 0) return true;
+
+  const informative = Array.isArray(rel.informativeMatches) ? rel.informativeMatches : [];
+  const specific = Array.isArray(rel.specificMatches) ? rel.specificMatches : [];
+  const independentInformative = informative.filter(
+    (m) => !m.derived && !m.genericAction && m.kind !== 'kanjiSingle',
+  );
+  const independentSpecific = specific.filter(
+    (m) => !m.derived && m.kind !== 'kanjiSingle',
+  );
+  if (independentInformative.length >= 2 && independentSpecific.length >= 1) return true;
+  return false;
+}
+
+/**
  * Build a compact Turn-1 Tier 1 SSOT digest (<= maxTokens, 0 tokens when irrelevant or disabled).
  */
 export function buildTurn1SsotDigest({
@@ -548,8 +579,16 @@ export function buildTurn1SsotDigest({
   const cleanPrompt = String(prompt || '').trim();
   if (cleanPrompt.length >= 5) {
     try {
-      const searched = searchSsot(storeDir, cleanPrompt, { limit: 4 });
-      for (const item of searched) pushUnique(item);
+      const searched = searchSsot(storeDir, cleanPrompt, { limit: 6 });
+      const relevant = searched.filter(isRelevantDigestHit);
+      if (relevant.length > 0) {
+        const topScore = Math.max(...relevant.map((it) => Number(it.score) || 0));
+        const cutoff = topScore * 0.55;
+        for (const item of relevant) {
+          if (topScore > 0 && Number(item.score) < cutoff) continue;
+          pushUnique(item);
+        }
+      }
     } catch {
       // ignore missing/corrupt ssot store
     }

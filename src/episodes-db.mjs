@@ -108,23 +108,41 @@ function openRawEpisodesDb(storeDir) {
   return db;
 }
 
+function isActiveEpisodeSentence(s) {
+  return Boolean(
+    s &&
+      typeof s === 'object' &&
+      !s.suspectedInjection &&
+      s.lifecycle !== 'superseded' &&
+      s.lifecycle !== 'retracted' &&
+      s.status !== 'superseded' &&
+      s.status !== 'retracted',
+  );
+}
+
 function buildFtsFields(record) {
   const sentences = Array.isArray(record.selectedSentences) ? record.selectedSentences : [];
-  const bodyText = sentences
-    .filter((s) => s && typeof s === 'object' && !s.suspectedInjection && s.lifecycle !== 'superseded' && s.status !== 'retracted')
+  const activeSentences = sentences.filter(isActiveEpisodeSentence);
+  const suppressIndex = sentences.length > 0 && activeSentences.length === 0;
+  if (suppressIndex) {
+    return { bodyText: '', aliasesText: '', suppressIndex: true };
+  }
+  const bodyText = activeSentences
     .map((s) => String(s.text || '').trim())
     .filter(Boolean)
     .join('\n');
 
   const aliasTokens = [
-    ...(Array.isArray(record.aliases) ? record.aliases : []),
     ...(Array.isArray(record.tags) ? record.tags : []),
+    ...(Array.isArray(record.aliases) ? record.aliases : []),
+    ...(Array.isArray(record.lexAliases) ? record.lexAliases : []),
+    ...(Array.isArray(record.llmAliases) ? record.llmAliases : []),
   ]
     .map((a) => (typeof a === 'string' ? a.trim() : typeof a?.alias === 'string' ? a.alias.trim() : ''))
     .filter(Boolean)
     .join(' ');
 
-  return { bodyText, aliasesText: aliasTokens };
+  return { bodyText, aliasesText: aliasTokens, suppressIndex: false };
 }
 
 function normalizeEpisodeRecord(ep) {
@@ -215,7 +233,7 @@ function rowToEpisode(row, { includeFullContext = true } = {}) {
 }
 
 function insertEpisodeRow(db, rec, insertEpStmt, insertFtsStmt) {
-  const { bodyText, aliasesText } = buildFtsFields(rec);
+  const { bodyText, aliasesText, suppressIndex } = buildFtsFields(rec);
   insertEpStmt.run(
     rec.id,
     rec.threadId,
@@ -238,15 +256,17 @@ function insertEpisodeRow(db, rec, insertEpStmt, insertFtsStmt) {
     rec.fullContext,
     rec.ingestedAt,
   );
-  insertFtsStmt.run(
-    rec.id,
-    rec.title,
-    rec.threadTitle,
-    rec.topic,
-    rec.projectId,
-    bodyText,
-    aliasesText,
-  );
+  if (!suppressIndex) {
+    insertFtsStmt.run(
+      rec.id,
+      rec.title,
+      rec.threadTitle,
+      rec.topic,
+      rec.projectId,
+      bodyText,
+      aliasesText,
+    );
+  }
 }
 
 /**
@@ -452,17 +472,19 @@ export function saveSupersedeResolutionToDb(storeDir, resolvedEpisodes, slotLedg
         if (!ep || !ep.id) continue;
         const sentences = Array.isArray(ep.selectedSentences) ? ep.selectedSentences : [];
         updateSentencesStmt.run(JSON.stringify(sentences), String(ep.id));
-        const { bodyText, aliasesText } = buildFtsFields(ep);
+        const { bodyText, aliasesText, suppressIndex } = buildFtsFields(ep);
         delFtsStmt.run(String(ep.id));
-        insFtsStmt.run(
-          String(ep.id),
-          String(ep.title || ep.id),
-          String(ep.threadTitle || ''),
-          String(ep.topic || 'general'),
-          String(ep.projectId || 'default'),
-          bodyText,
-          aliasesText,
-        );
+        if (!suppressIndex) {
+          insFtsStmt.run(
+            String(ep.id),
+            String(ep.title || ep.id),
+            String(ep.threadTitle || ''),
+            String(ep.topic || 'general'),
+            String(ep.projectId || 'default'),
+            bodyText,
+            aliasesText,
+          );
+        }
       }
 
       if (slotLedger && typeof slotLedger === 'object') {
@@ -603,72 +625,557 @@ export function loadEpisodesByIdsFromDb(storeDir, ids, { includeFullContext = tr
 }
 
 /**
- * Fast FTS5 candidate lookup on `episodes_fts` (avoids scanning all episodes when filtering by project/topic or fallback).
+ * Shared lexical query analysis & IDF-weighted feature scoring.
+ *
+ * Handles space-less Japanese natural language queries (kanji / katakana runs,
+ * numeric-unit composites, kanji 2-grams) together with ASCII identifiers.
+ * Used by both Tier 1 SSOT (`ssot-store.mjs`) and Tier 2 Episodes search.
+ */
+// Generic Japanese conversation/question auxiliaries and common development/action terms.
+// These are low-specificity by themselves and must never trigger an unprompted digest.
+const GENERIC_ACTION_TERMS = new Set([
+  // Japanese conversation / question auxiliaries
+  'について', 'ください', '教えて', 'いくつ', 'どれ', 'どの', 'いつ', 'どこ', 'なぜ', 'どう',
+  '何秒', '何', '書き方', '読み方', '直して', '方法', '場合', '内容', '結果',
+  // Japanese generic development / action / concept words
+  '設定', '変更', '確認', '対応', 'ファイル', 'エラー', '問題', '修正', '削除', '追加',
+  '更新', '作成', '実行', '管理', '処理', 'データ', '状態', '使用', '利用', 'テスト',
+  '単体', '単体テスト', '配列', '文字列', '数値', '引数', '関数', '変数', '条件', '項目',
+  '情報', '仕様', '名前', '番号', '時間', '構成', '環境', '開発', '本番', '検証',
+  'コード', 'プログラム', 'メッセージ', 'ログ', 'コマンド', 'オプション', 'パラメータ',
+  '文法', 'ビルド', 'デプロイ', 'デバッグ', '失敗', '成功', '起動', '停止', '取得',
+  '対策', '一覧', 'ポート', 'タイムアウト', 'バックアップ', 'キャッシュ', 'サービス',
+  'システム', 'アプリ', 'テーブル', 'キー', '辞書', '値', '文字', '型', '比較', '変換',
+  '出力', '入力', '表示', '検索', '上限', '下限', '監視', '通知', '保持',
+  'コミット', 'プッシュ', 'プル', 'マージ', 'ブランチ', 'リベース', 'クローン',
+  'フェッチ', 'スタッシュ', 'チェリーピック', '取り消す', '取り消し', '取消', '戻す', '直前',
+  // English common words & generic development/action concepts
+  'the', 'and', 'for', 'with', 'how', 'what', 'is', 'are', 'to', 'of', 'in', 'on',
+  'or', 'from', 'into', 'about', 'test', 'tests', 'error', 'errors', 'file', 'files',
+  'delete', 'remove', 'update', 'change', 'config', 'setting', 'settings', 'value',
+  'values', 'data', 'array', 'string', 'number', 'function', 'method', 'command', 'commands',
+  'message', 'log', 'logs', 'check', 'run', 'make', 'fix', 'write', 'read', 'code',
+  'program', 'build', 'deploy', 'debug', 'failure', 'success', 'start', 'stop',
+  'get', 'create', 'add', 'modify', 'list', 'format', 'parse', 'output', 'input',
+  'show', 'print', 'container', 'limit', 'memory', 'timeout', 'port', 'ports',
+  'service', 'server', 'use', 'using', 'production', 'staging', 'local', 'default',
+  'option', 'options', 'param', 'params', 'arg', 'args', 'line', 'lines', 'table',
+  'tables', 'key', 'keys', 'dict', 'dictionary', 'backup', 'cache',
+  'commit', 'commits', 'push', 'pull', 'merge', 'branch', 'branches', 'rebase',
+  'clone', 'fetch', 'stash', 'revert', 'undo',
+]);
+
+// Standalone general OSS / language / format names: never high-specificity anchors on their own.
+const ECOSYSTEM_TERMS = new Set([
+  'rust', 'python', 'java', 'gradle', 'node', 'nodejs', 'node.js', 'js', 'ts',
+  'typescript', 'javascript', 'react', 'docker', 'compose', 'sqlite', 'postgres',
+  'postgresql', 'mysql', 'redis', 'csv', 'json', 'yaml', 'toml', 'cli', 'api',
+  'sql', 'git', 'linux', 'ubuntu', 'golang', 'go', 'c', 'cpp', 'c++', 'ruby',
+  'php', 'html', 'css', 'bash', 'shell',
+]);
+
+const GENERIC_QUERY_TERMS = new Set([...GENERIC_ACTION_TERMS, ...ECOSYSTEM_TERMS]);
+
+const KIND_BASE_WEIGHT = {
+  ascii: 2.0,
+  mixed: 2.3,
+  katakana: 1.7,
+  kanjiCompound: 1.9,
+  kanji: 1.5,
+  kanjiBigram: 1.0,
+  kanjiSingle: 0.55,
+};
+
+export function isGenericQueryTerm(term) {
+  return GENERIC_QUERY_TERMS.has(String(term || '').toLowerCase());
+}
+
+export function isGenericActionTerm(term) {
+  return GENERIC_ACTION_TERMS.has(String(term || '').toLowerCase());
+}
+
+export function isEcosystemTerm(term) {
+  return ECOSYSTEM_TERMS.has(String(term || '').toLowerCase());
+}
+
+function buildAsciiBoundaryRegex(lowerNeedle) {
+  const escaped = String(lowerNeedle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i');
+}
+
+function matchesAsciiBoundary(lowerHaystack, lowerNeedle, precompiledRe = null) {
+  if (!lowerHaystack || !lowerNeedle) return false;
+  try {
+    const re = precompiledRe || buildAsciiBoundaryRegex(lowerNeedle);
+    return re.test(lowerHaystack);
+  } catch {
+    return lowerHaystack.includes(lowerNeedle);
+  }
+}
+
+function countFeatureMatchesInText(lowerText, feature, maxCount = 6) {
+  if (!lowerText || !feature || !feature.lower) return 0;
+  const needle = feature.lower;
+  // Fast substring pre-check before running the precompiled boundary regex.
+  if (!lowerText.includes(needle)) return 0;
+  if (feature.kind === 'ascii') {
+    if (!matchesAsciiBoundary(lowerText, needle, feature.boundaryRe)) return 0;
+  }
+  let count = 0;
+  let pos = 0;
+  while (count < maxCount) {
+    const idx = lowerText.indexOf(needle, pos);
+    if (idx < 0) break;
+    if (feature.kind === 'ascii') {
+      const before = idx > 0 ? lowerText[idx - 1] : '';
+      const afterIdx = idx + needle.length;
+      const after = afterIdx < lowerText.length ? lowerText[afterIdx] : '';
+      if (/[a-z0-9]/.test(before) || /[a-z0-9]/.test(after)) {
+        pos = idx + 1;
+        continue;
+      }
+    }
+    count += 1;
+    pos = idx + needle.length;
+  }
+  return count;
+}
+
+/**
+ * Extract script-aware lexical features from a raw query string.
+ * Pure hiragana particles/auxiliaries are ignored; kanji compounds get 2-gram expansion.
+ */
+export function extractQueryFeatures(rawQuery, { maxFeatures = 48, includeExpandedTerms = false } = {}) {
+  const raw = String(rawQuery || '').trim();
+  if (!raw) return includeExpandedTerms ? { features: [], expandedTerms: [] } : [];
+  const nfkc = raw.normalize('NFKC');
+  const map = new Map();
+
+  const computeBase = (termLower, kind, isAlias, weightScale) => {
+    let w = KIND_BASE_WEIGHT[kind] ?? 1.0;
+    if (kind === 'ascii') {
+      if (/[0-9]/.test(termLower)) w *= 1.35;
+      if (/[_.:@\/-]/.test(termLower)) w *= 1.3;
+      if (termLower.length >= 5) w *= 1 + Math.min(0.5, (termLower.length - 4) * 0.04);
+      else if (termLower.length <= 2) w *= 0.75;
+    } else if (termLower.length >= 4) {
+      w *= 1 + Math.min(0.5, (termLower.length - 4) * 0.06);
+    }
+    if (GENERIC_QUERY_TERMS.has(termLower)) w *= 0.18;
+    if (isAlias) w *= 0.65;
+    return w * (Number.isFinite(weightScale) ? weightScale : 1);
+  };
+
+  const addFeature = (rawTerm, isAlias, kind, weightScale = 1, isDerived = false) => {
+    const term = String(rawTerm || '').trim();
+    if (!term) return;
+    const lower = term.toLowerCase();
+    if (!lower) return;
+    if (/^[\u3040-\u309f]+$/.test(lower)) return; // pure hiragana
+    if (lower.length === 1 && /[a-z]/.test(lower)) return;
+    if (['は', 'が', 'を', 'に', 'の', 'で', 'と', 'へ', 'や', 'も', 'か', 'ね', 'よ'].includes(lower)) return;
+    const baseWeight = computeBase(lower, kind, isAlias, weightScale);
+    if (!(baseWeight > 0)) return;
+    const existing = map.get(lower);
+    if (!existing) {
+      map.set(lower, {
+        term,
+        lower,
+        kind,
+        isAlias: Boolean(isAlias),
+        derived: Boolean(isDerived),
+        baseWeight,
+        generic: GENERIC_QUERY_TERMS.has(lower),
+        genericAction: GENERIC_ACTION_TERMS.has(lower),
+        ecosystem: ECOSYSTEM_TERMS.has(lower),
+      });
+    } else {
+      if (!isAlias && existing.isAlias) {
+        existing.term = term;
+        existing.kind = kind;
+        existing.isAlias = false;
+      }
+      if (!isDerived) existing.derived = false;
+      if (baseWeight > existing.baseWeight) existing.baseWeight = baseWeight;
+    }
+  };
+
+  const addTermsFromText = (text, isAlias) => {
+    const chunks = String(text || '')
+      .split(/[\s、。，．,?!？！「」『』（）()\[\]【】{};；/／\\|｜・…]+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    for (const chunk of chunks) {
+      if (/^[A-Za-z0-9_.:@\/-]+$/.test(chunk)) {
+        addFeature(chunk, isAlias, 'ascii', 1);
+        if (/[_@\/.:-]/.test(chunk)) {
+          for (const part of chunk.split(/[_@\/.:-]+/).filter((p) => p.length >= 2)) {
+            if (/^[A-Za-z0-9]+$/.test(part)) {
+              addFeature(part, isAlias, 'ascii', part.length <= 2 ? 0.35 : 0.55, true);
+            }
+          }
+        }
+        continue;
+      }
+      for (const m of chunk.matchAll(/[A-Za-z0-9][A-Za-z0-9_.:@\/-]*[A-Za-z0-9]|[A-Za-z0-9]{2,}/g)) {
+        addFeature(m[0], isAlias, 'ascii', 1);
+      }
+      for (const m of chunk.matchAll(/[0-9]+(?:\.[0-9]+)?(?:[\u4e00-\u9fff々]+|[\u30a1-\u30f6ー]+)/g)) {
+        addFeature(m[0], isAlias, 'mixed', 1);
+      }
+      for (const m of chunk.matchAll(/[\u30a1-\u30f6ー]{2,}/g)) {
+        addFeature(m[0], isAlias, 'katakana', 1);
+      }
+      for (const m of chunk.matchAll(/[\u4e00-\u9fff々]{1,}/g)) {
+        const run = m[0];
+        if (run.length === 1) {
+          addFeature(run, isAlias, 'kanjiSingle', 1);
+        } else {
+          addFeature(run, isAlias, run.length >= 3 ? 'kanjiCompound' : 'kanji', 1);
+          if (run.length >= 3) {
+            for (let i = 0; i + 1 < run.length; i += 1) {
+              addFeature(run.slice(i, i + 2), isAlias, 'kanjiBigram', 0.5, true);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  addTermsFromText(nfkc, false);
+  let expandedTerms = [];
+  try {
+    expandedTerms = expandQueryTerms(nfkc, { maxExtra: 6 });
+    for (const alias of expandedTerms) {
+      if (typeof alias === 'string' && alias.trim()) addTermsFromText(alias, true);
+    }
+  } catch {
+    // ignore expander failure
+  }
+
+  const features = [...map.values()]
+    .sort((a, b) => b.baseWeight - a.baseWeight)
+    .slice(0, Math.max(1, maxFeatures));
+  for (const feature of features) {
+    if (feature.kind === 'ascii' && feature.lower) {
+      feature.boundaryRe = buildAsciiBoundaryRegex(feature.lower);
+    }
+  }
+  if (includeExpandedTerms) return { features, expandedTerms };
+  return features;
+}
+
+/**
+ * Compute IDF for extracted features over a set of lowercased haystacks.
+ */
+export function computeFeatureIdf(features, haystacks, { preLowered = false } = {}) {
+  const n = Array.isArray(haystacks) ? haystacks.length : 0;
+  const idf = new Map();
+  if (n === 0) return idf;
+  const lowers = preLowered ? haystacks : haystacks.map((h) => String(h || '').toLowerCase());
+  // Cap IDF so a single rare term in a large corpus can never bypass digest specificity gates.
+  const MAX_IDF = 4.0;
+  for (const feature of features) {
+    let df = 0;
+    for (const hay of lowers) {
+      if (countFeatureMatchesInText(hay, feature, 1) > 0) df += 1;
+    }
+    if (df > 0) {
+      idf.set(feature.lower, Math.min(MAX_IDF, Math.log((n + 1) / (df + 0.5)) + 1.3));
+    }
+  }
+  return idf;
+}
+
+/**
+ * Score a document against query features using IDF-weighted field matches.
+ */
+export function scoreFieldsWithFeatures(
+  features,
+  fields,
+  fieldWeights,
+  idfByLower,
+  { preLowered = false } = {},
+) {
+  const resolvedFeatures = [];
+  let totalWeight = 0;
+  for (const feature of features) {
+    const idf = idfByLower?.get(feature.lower) || 0;
+    if (!(idf > 0)) continue;
+    const weight = feature.baseWeight * idf;
+    if (!(weight > 0)) continue;
+    resolvedFeatures.push({ feature, weight });
+    totalWeight += weight;
+  }
+  if (resolvedFeatures.length === 0) {
+    return { score: 0, matched: [], matchedWeight: 0, totalWeight: 0, coverage: 0 };
+  }
+
+  const lowerFields = {};
+  for (const key of Object.keys(fields)) {
+    lowerFields[key] = preLowered ? fields[key] || '' : String(fields[key] || '').toLowerCase();
+  }
+
+  let score = 0;
+  let matchedWeight = 0;
+  const matched = [];
+  for (const { feature, weight } of resolvedFeatures) {
+    let termScore = 0;
+    const matchedFields = [];
+    for (const [fieldKey, fieldWeight] of Object.entries(fieldWeights)) {
+      const tf = countFeatureMatchesInText(lowerFields[fieldKey], feature, 6);
+      if (tf <= 0) continue;
+      const tfFactor = 1 + Math.min(0.4, Math.log1p(Math.min(tf, 5)) * 0.12);
+      const fieldScore = weight * (Number(fieldWeight) || 1) * tfFactor;
+      termScore += fieldScore;
+      matchedFields.push(fieldKey);
+    }
+    if (matchedFields.length === 0 || termScore <= 0) continue;
+    score += termScore;
+    matchedWeight += weight;
+    matched.push({
+      term: feature.term,
+      lower: feature.lower,
+      kind: feature.kind,
+      generic: Boolean(feature.generic),
+      genericAction: Boolean(feature.genericAction),
+      ecosystem: Boolean(feature.ecosystem),
+      derived: Boolean(feature.derived),
+      isAlias: Boolean(feature.isAlias),
+      weight: Number(weight.toFixed(3)),
+      termScore: Number(termScore.toFixed(3)),
+      fields: matchedFields,
+    });
+  }
+
+  const coverage = totalWeight > 0 ? matchedWeight / totalWeight : 0;
+  return {
+    score: Number(score.toFixed(3)),
+    matched,
+    matchedWeight: Number(matchedWeight.toFixed(3)),
+    totalWeight: Number(totalWeight.toFixed(3)),
+    coverage: Number(coverage.toFixed(4)),
+  };
+}
+
+function hasStructuredFieldMatch(m) {
+  const fields = Array.isArray(m?.fields) ? m.fields : [];
+  return fields.some((f) => f !== 'body');
+}
+
+function isConcreteIdentifierMatch(m) {
+  const lower = String(m?.lower || m?.term || '').toLowerCase();
+  if (!lower) return false;
+  if (/[0-9]/.test(lower)) return true;
+  if (/[_./:@-]/.test(lower) && /[a-z0-9]/.test(lower)) return true;
+  return false;
+}
+
+export function buildRelevanceSummary(match) {
+  const matched = Array.isArray(match.matched) ? match.matched : [];
+  const strongMatches = matched
+    .filter((m) => {
+      if (m.generic) return false;
+      if (m.kind === 'kanjiSingle') return false;
+      const structured = hasStructuredFieldMatch(m);
+      const concrete = isConcreteIdentifierMatch(m);
+      // Body-only generic words (non-identifier) must never enter strongMatches.
+      if (!structured && !concrete) return false;
+      if (m.kind === 'ascii') {
+        return String(m.term || '').length >= 2 && Number(m.weight || 0) > 0;
+      }
+      return Number(m.weight || 0) >= 1.2;
+    })
+    .sort((a, b) => b.weight - a.weight);
+  const strongWeight = strongMatches.reduce((acc, m) => acc + m.weight, 0);
+
+  // Independent non-action matches (ecosystem names allowed as supporting evidence) for
+  // the two-feature co-occurrence gate, excluding decomposition artifacts like node.js -> node/js.
+  const informativeMatches = matched.filter(
+    (m) => !m.genericAction && !m.derived && m.kind !== 'kanjiSingle',
+  );
+  const specificMatches = informativeMatches.filter((m) => !m.generic && !m.ecosystem);
+  const anchorMatches = strongMatches;
+
+  return {
+    coverage: match.coverage,
+    matchedCount: matched.length,
+    matchedWeight: match.matchedWeight,
+    totalWeight: match.totalWeight,
+    strongMatches,
+    strongWeight: Number(strongWeight.toFixed(3)),
+    informativeMatches,
+    specificMatches,
+    anchorMatches,
+  };
+}
+
+function escapeEpisodeFtsPhrase(term) {
+  return `"${String(term).replace(/"/g, '""')}"`;
+}
+
+/**
+ * Ranked Tier 2 episode search with script-aware Japanese + identifier matching.
+ * Two-stage: score lightweight plain-text `episodes_fts` rows first (FTS5 MATCH
+ * candidates, falling back to a lightweight string scan when candidates are sparse),
+ * then load only the top `limit` episodes from `episodes` (parsing sentences_json once).
+ */
+export function searchEpisodesRanked(
+  storeDir,
+  query,
+  { projectId = null, topic = null, limit = 50, includeFullContext = false } = {},
+) {
+  const dbPath = getEpisodesDbPath(storeDir);
+  if (!existsSync(dbPath)) return [];
+  const rawQuery = String(query || '').trim();
+  if (!rawQuery) return [];
+  const features = extractQueryFeatures(rawQuery);
+  if (features.length === 0) return [];
+
+  const maxResults = Math.max(1, Math.min(200, Number(limit) || 50));
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  let rankedIds = [];
+  try {
+    db.exec('PRAGMA busy_timeout=3000');
+    const where = [];
+    const params = [];
+    if (projectId && projectId !== 'default' && projectId !== 'all') {
+      where.push('project_id = ?');
+      params.push(String(projectId));
+    }
+    if (topic && topic !== 'all') {
+      where.push('topic = ?');
+      params.push(normalizeTopic(topic, topic));
+    }
+    const filterClause = where.length > 0 ? ` AND ${where.join(' AND ')}` : '';
+    const selectCols = `id, title, thread_title, topic, project_id, body_text, aliases_text`;
+
+    // Stage 1a: FTS5 MATCH over already-plaintext episodes_fts (zero JSON.parse),
+    // ordered by BM25 so rare/multi-term matches are never truncated by LIMIT 500.
+    let rows = [];
+    const ftsTerms = [...new Set(features.slice(0, 16).map((f) => f.term))]
+      .filter((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= 64)
+      .slice(0, 20);
+    const specificFtsTerms = [...new Set(
+      features
+        .filter((f) => !f.generic && !f.derived && f.kind !== 'kanjiSingle')
+        .map((f) => f.term),
+    )]
+      .filter((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= 64)
+      .slice(0, 12);
+    if (ftsTerms.length > 0) {
+      const merged = new Map();
+      const runFtsQuery = (expr) => {
+        try {
+          const found = db
+            .prepare(
+              `SELECT ${selectCols} FROM episodes_fts
+               WHERE episodes_fts MATCH ?${filterClause}
+               ORDER BY bm25(episodes_fts, 0.0, 5.0, 3.0, 2.0, 1.0, 1.5, 2.5) ASC
+               LIMIT 500`,
+            )
+            .all(expr, ...params);
+          for (const r of found) {
+            const id = String(r.id);
+            if (!merged.has(id)) merged.set(id, r);
+          }
+        } catch {
+          // ignore FTS syntax issues
+        }
+      };
+      if (specificFtsTerms.length >= 2) {
+        runFtsQuery(specificFtsTerms.map(escapeEpisodeFtsPhrase).join(' AND '));
+      }
+      runFtsQuery(ftsTerms.map(escapeEpisodeFtsPhrase).join(' OR '));
+      rows = [...merged.values()].slice(0, 500);
+    }
+
+    // Stage 1b: If FTS candidates are sparse (common for space-less Japanese), use a
+    // lightweight string scan over episodes_fts — still zero JSON.parse.
+    const fallbackThreshold = Math.max(20, maxResults);
+    if (rows.length < fallbackThreshold) {
+      rows = db
+        .prepare(
+          `SELECT ${selectCols} FROM episodes_fts
+           ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}`,
+        )
+        .all(...params);
+    }
+    if (rows.length === 0) return [];
+
+    const prepared = rows.map((row) => {
+      const lowerFields = {
+        id: String(row.id || '').toLowerCase(),
+        title: String(row.title || '').toLowerCase(),
+        threadTitle: String(row.thread_title || '').toLowerCase(),
+        tags: String(row.aliases_text || '').toLowerCase(),
+        topic: `${row.topic || ''} ${row.project_id || ''}`.toLowerCase(),
+        body: String(row.body_text || '').toLowerCase(),
+      };
+      const haystack = [
+        lowerFields.id,
+        lowerFields.title,
+        lowerFields.threadTitle,
+        lowerFields.tags,
+        lowerFields.topic,
+        lowerFields.body,
+      ].join('\n');
+      return { row, lowerFields, haystack };
+    });
+
+    const haystacks = prepared.map((p) => p.haystack);
+    const idfByLower = computeFeatureIdf(features, haystacks, { preLowered: true });
+    if (idfByLower.size === 0) return [];
+
+    const fieldWeights = { id: 2.2, title: 3.0, threadTitle: 2.0, tags: 2.6, topic: 1.2, body: 1.2 };
+    const scored = [];
+    for (const item of prepared) {
+      const match = scoreFieldsWithFeatures(features, item.lowerFields, fieldWeights, idfByLower, {
+        preLowered: true,
+      });
+      if (match.score <= 0) continue;
+      const finalScore = match.score + match.matchedWeight * 0.8 * match.coverage;
+      scored.push({
+        id: String(item.row.id),
+        score: Number(finalScore.toFixed(3)),
+        relevance: buildRelevanceSummary(match),
+      });
+    }
+    scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    rankedIds = scored.slice(0, maxResults);
+  } finally {
+    db.close();
+  }
+  if (rankedIds.length === 0) return [];
+
+  const byId = loadEpisodesByIdsFromDb(
+    storeDir,
+    rankedIds.map((r) => r.id),
+    { includeFullContext },
+  );
+  const out = [];
+  for (const ranked of rankedIds) {
+    const ep = byId.get(ranked.id);
+    if (!ep) continue;
+    out.push({ ...ep, score: ranked.score, relevance: ranked.relevance });
+  }
+  return out;
+}
+
+/**
+ * Fast FTS5 candidate lookup on `episodes_fts` with IDF-weighted reranking.
+ * Backward-compatible: `terms` may be an array of terms or a raw query string.
  */
 export function searchEpisodeCandidatesFts(
   storeDir,
   terms,
   { projectId = null, topic = null, limit = 50, includeFullContext = false } = {},
 ) {
-  const dbPath = getEpisodesDbPath(storeDir);
-  if (!existsSync(dbPath)) return [];
-  const cleanTerms = (Array.isArray(terms) ? terms : [])
-    .map((t) => String(t || '').trim())
-    .filter((t) => t.length >= 2);
-  if (cleanTerms.length === 0) return [];
-
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    db.exec('PRAGMA busy_timeout=3000');
-    const expr = cleanTerms.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ');
-    const ftsIds = new Set();
-
-    try {
-      const rows = db
-        .prepare(
-          `SELECT id, bm25(episodes_fts, 0.0, 2.5, 2.0, 1.5, 1.0, 1.2, 1.5) AS bm25_score
-           FROM episodes_fts
-           WHERE episodes_fts MATCH ?
-           ORDER BY bm25_score ASC
-           LIMIT ?`,
-        )
-        .all(expr, Math.max(20, limit * 2));
-      for (const r of rows) ftsIds.add(String(r.id));
-    } catch {
-      // ignore punctuation syntax error and fall through to substring query
-    }
-
-    if (ftsIds.size < 5) {
-      for (const term of cleanTerms.slice(0, 6)) {
-        const tl = term.toLowerCase();
-        const subRows = db
-          .prepare(
-            `SELECT id FROM episodes
-             WHERE (instr(lower(title), ?) > 0
-                OR instr(lower(thread_title), ?) > 0
-                OR instr(lower(aliases_json), ?) > 0
-                OR instr(lower(sentences_json), ?) > 0)
-             LIMIT ?`,
-          )
-          .all(tl, tl, tl, tl, limit);
-        for (const r of subRows) ftsIds.add(String(r.id));
-      }
-    }
-
-    if (ftsIds.size === 0) return [];
-    const byId = loadEpisodesByIdsFromDb(storeDir, [...ftsIds], { includeFullContext });
-    let list = [...byId.values()];
-    if (projectId && projectId !== 'default' && projectId !== 'all') {
-      list = list.filter((e) => e.projectId === projectId);
-    }
-    if (topic && topic !== 'all') {
-      const normT = normalizeTopic(topic, topic);
-      list = list.filter((e) => e.topic === normT);
-    }
-    return list;
-  } finally {
-    db.close();
-  }
+  const query = Array.isArray(terms)
+    ? terms.map((t) => String(t || '').trim()).filter(Boolean).join(' ')
+    : String(terms || '').trim();
+  if (!query) return [];
+  return searchEpisodesRanked(storeDir, query, { projectId, topic, limit, includeFullContext });
 }
 
 /**

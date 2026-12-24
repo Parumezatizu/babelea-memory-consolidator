@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { DEFAULT_BABELEA_BIN, hasBabeleaBinary } from './babelea-bridge.mjs';
+import { assertSafeStoreDir } from './bridge/store.mjs';
 import { runSleepConsolidation } from './sleep-worker.mjs';
 import { getSsotPaths } from './ssot-store.mjs';
 import { writeJsonAtomic } from './store-lock.mjs';
@@ -35,7 +36,10 @@ import {
   setThreadMemoryDisabled,
 } from './thread-policy.mjs';
 import {
+  auditSsotStore,
+  createStoreBackup,
   getMemoryStats,
+  inspectIngestionLag,
   recallMemory,
   recordMemoryDecision,
   supersedeMemoryDecision,
@@ -723,6 +727,36 @@ export async function startMemoryDaemon(options = {}) {
           stateDbPath,
         });
         sendJson(res, 200, { ok: true, tokens: digest.estimatedTokens, ...digest });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/audit') {
+        const staleDaysRaw = reqUrl.searchParams.get('staleDays');
+        const staleDays = staleDaysRaw !== null && Number.isFinite(Number(staleDaysRaw))
+          ? Number(staleDaysRaw)
+          : 30;
+        const audit = auditSsotStore(storeDir, { staleDays });
+        const ingestionLag = inspectIngestionLag(storeDir, { historyDbPath, stateDbPath });
+        sendJson(res, 200, { ok: true, audit, ingestionLag });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/backup') {
+        const body = await readJsonBody(req);
+        const rawBackupDir =
+          body.backupDir && String(body.backupDir).trim()
+            ? String(body.backupDir).trim()
+            : resolve(storeDir, '..', 'backups');
+        let safeBackupDir;
+        try {
+          safeBackupDir = assertSafeStoreDir(rawBackupDir);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: String(err?.message || err) });
+          return;
+        }
+        const keepLast = body.keepLast !== undefined ? Number(body.keepLast) : 5;
+        const backup = await createStoreBackup(storeDir, safeBackupDir, { keepLast });
+        sendJson(res, 200, { ok: true, ...backup });
         return;
       }
 
