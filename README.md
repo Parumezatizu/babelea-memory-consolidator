@@ -62,7 +62,7 @@ Measured on the same 24 synthetic conversations (~25,000 chars, 6 long threads I
 - **Japanese retrieval & Turn-1 specificity gate**: Subword/IDF reranking, katakana long-vowel and okurigana spelling-variant expansion, and a Turn-1 specificity gate — achieving Tier 1 natural-language R@1 `100%`, Tier 2 R@3 `100%`, and `100%` 0-token suppression on unrelated Turn-1 prompts.
 - **Operations CLI**: Built-in SSOT health/lag auditing and consistent backup/restore commands: `audit`, `backup`, `restore`, and `reactivate`.
 
-See [RESULTS_REPORT.md](./RESULTS_REPORT.md) for the full report and [bench/comparison.json](./bench/comparison.json) for raw grades.
+See [docs/RESULTS_REPORT.md](./docs/RESULTS_REPORT.md) for the full report and [bench/comparison.json](./bench/comparison.json) for raw grades.
 
 ---
 

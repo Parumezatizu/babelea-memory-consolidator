@@ -63,7 +63,7 @@ Claude Code / Pi / Codex CLI / Cursor / Windsurf / OpenCode / T3 Code で使え�
 - **日本語検索 & Turn-1 特異度ゲート**: 日本語サブワード/IDF再ランキング、カタカナ長音/送り仮名表記揺れ展開、Turn-1 特異度ゲートを実装。Tier 1 自然文 R@1 `100%`、Tier 2 R@3 `100%`、Turn-1 無関係0トークン率 `100%` を確認。
 - **運用 CLI 拡張**: SSOT健全性・ラグ監査および一貫バックアップ/復元用の `audit` / `backup` / `restore` / `reactivate` サブコマンドを追加。
 
-詳細データ: [RESULTS_REPORT.md](./RESULTS_REPORT.md) / [bench/rescore-comparison-v1-vs-v2.json](./bench/rescore-comparison-v1-vs-v2.json)
+詳細データ: [docs/RESULTS_REPORT.md](./docs/RESULTS_REPORT.md) / [bench/rescore-comparison-v1-vs-v2.json](./bench/rescore-comparison-v1-vs-v2.json)
 
 ---
 
